@@ -4,6 +4,34 @@ Use um terminal **comum**, sem administrador. O MySQL/MariaDB institucional já 
 
 Execute `preparar-ep2.cmd --diagnostico`. Só prossiga após “Ambiente EP-2 pronto”, versão real do banco, conexão válida, banco selecionado e conexão fechada. Execute `servidor-ep2.cmd 26000` e, em outro terminal, `cliente-ep2.cmd 127.0.0.1 26000`. Para outra VM, substitua o host pelo IP fornecido pelo professor. Não feche os terminais: eles exibem os JSONs. O roteiro usa a GUI Swing existente.
 
+## Teste de interoperabilidade entre grupos
+
+Use somente contas/salas de demonstração, com nomes e e-mails livres. Combine
+IP/porta e credenciais de demonstração sem expor a configuração MySQL.
+
+1. Inicie o servidor do grupo A e mantenha seu terminal aberto.
+2. Conecte o cliente do grupo B ao IP e à porta desse servidor.
+3. Execute `register` com dados válidos e confirme `register_response / 201`.
+4. Execute `login` e confirme `200`, guardando o token retornado.
+5. Execute `list_rooms` com esse token e confirme `200` (a lista pode estar vazia).
+6. Execute `logout` e confirme `200`.
+7. Confira os JSONs enviados/recebidos nos dois terminais, na mesma ordem.
+8. Repita com cliente Java Windows que use `writer.println(json)` com charset
+   UTF-8 explícito e um novo cadastro. Esse cliente normalmente envia CRLF.
+9. Confirme `register_response / 201` e `[compat] framing CRLF aceito` no servidor.
+   Confira, por captura dos bytes, que as respostas continuam UTF-8 com LF, sem CR.
+10. Teste UTF-8 onde o schema permite: um admin pode criar uma sala de demonstração
+    com `resources:["Programação","ação","ç","ã","áéíóú"]` e consultar `read_room`.
+    Confirme os mesmos caracteres na resposta; nomes de sala e `topic` continuam
+    sem acentos. Remova apenas a sala de demonstração, quando não houver reservas.
+
+`error / 400 / Requisicao invalida` pode indicar JSON inválido, charset inválido,
+framing incorreto ou CR/LF inesperado. Consulte o diagnóstico com a origem no
+log: UTF-8 inválido é diferente de JSON inválido; limite excedido possui mensagem
+própria. CRLF terminal é aceito, mas não corrige campos de negócio inválidos.
+Não há fallback Windows-1252. Para exemplos de emissão e detalhes dos limites,
+veja [INTEROPERABILIDADE.md](INTEROPERABILIDADE.md).
+
 ## Convenções e dados locais
 
 - `TA`, `TJ` e `TM`: tokens reais de admin, joao e maria, obtidos no login. Nos exemplos, substitua essas siglas pelo token correspondente; a GUI faz isso automaticamente. Não são tokens literais válidos.

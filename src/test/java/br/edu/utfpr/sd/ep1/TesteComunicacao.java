@@ -1,9 +1,11 @@
 package br.edu.utfpr.sd.ep1;
 
 import com.google.gson.JsonObject;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.PrintStream;
+import java.io.PrintWriter;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
@@ -24,6 +26,7 @@ import java.util.concurrent.atomic.AtomicReference;
 /** Casos adversos de protocolo, servidores simulados e concorrencia real no arquivo JSON. */
 public final class TesteComunicacao {
     private static final PrintStream SILENCIO = new PrintStream(OutputStream.nullOutputStream());
+    private static final ByteArrayOutputStream LOG_SERVIDOR = new ByteArrayOutputStream();
     private static final List<JsonObject> RESULTADOS = new ArrayList<>();
     private static final List<JsonObject> RESPOSTAS = Collections.synchronizedList(new ArrayList<>());
     private static Path config;
@@ -39,6 +42,10 @@ public final class TesteComunicacao {
     private TesteComunicacao() { }
 
     public static void main(String[] args) throws Exception {
+        if (args.length == 2 && args[0].equals("--println-crlf")) {
+            clientePrintln(Integer.parseInt(args[1]));
+            return;
+        }
         caminhoConfig = Path.of(args.length == 0 ? "build/ep1-teste.json" : args[0]);
         config = caminhoConfig;
         try (TravaBancoTeste trava = new TravaBancoTeste(config)) {
@@ -49,7 +56,8 @@ public final class TesteComunicacao {
 
     private static void executarBateria() throws Exception {
         limpar();
-        ServidorTcp servidor = new ServidorTcp(0, new UsuarioService(new RepositorioArquivo(config), Clock.systemUTC()), SILENCIO, 3000);
+        PrintStream log = new PrintStream(LOG_SERVIDOR, true, StandardCharsets.UTF_8);
+        ServidorTcp servidor = new ServidorTcp(0, new UsuarioService(new RepositorioArquivo(config), Clock.systemUTC()), log, 3000);
         Thread thread = new Thread(() -> {
             try { servidor.executar(); } catch (IOException e) { throw new IllegalStateException(e); }
         }, "bateria-comunicacao");
@@ -57,6 +65,7 @@ public final class TesteComunicacao {
         porta = servidor.porta();
         try {
             transporte();
+            interoperabilidade();
             validacoes();
             clientesSimulados();
             concorrencia();
@@ -183,10 +192,10 @@ public final class TesteComunicacao {
                 conferir("read_user_response".equals(Protocolo.string(ler(socket), "op")), "Framing perdido depois do descarte");
             }
         });
-        caso("JSON invalido, CRLF e bytes UTF-8 invalidos nao derrubam a conexao", () -> {
+        caso("JSON e bytes UTF-8 invalidos nao derrubam a conexao", () -> {
             try (Socket socket = new Socket("127.0.0.1", porta)) {
                 socket.setSoTimeout(5000);
-                byte[][] invalidos = {"\n".getBytes(StandardCharsets.UTF_8), "{}\r\n".getBytes(StandardCharsets.UTF_8),
+                byte[][] invalidos = {"\n".getBytes(StandardCharsets.UTF_8), "{\r}\n".getBytes(StandardCharsets.UTF_8),
                         new byte[] {(byte) 0xc0, (byte) 0xaf, '\n'}, "{\"op\":\"login\",}\n".getBytes(StandardCharsets.UTF_8)};
                 for (byte[] bytes : invalidos) {
                     socket.getOutputStream().write(bytes);
@@ -228,6 +237,206 @@ public final class TesteComunicacao {
                 conferir("login_response".equals(Protocolo.string(res, "op")), "Servidor depende da posicao de op");
             }
         });
+    }
+
+    /** Executado em outra JVM para reproduzir println() com separador Windows no Linux. */
+    private static void clientePrintln(int portaServidor) throws Exception {
+        conferir("\r\n".equals(System.lineSeparator()), "JVM do cliente deve usar CRLF");
+        try (Socket socket = new Socket("127.0.0.1", portaServidor);
+                PrintWriter writer = new PrintWriter(socket.getOutputStream(), true, StandardCharsets.UTF_8)) {
+            socket.setSoTimeout(5000);
+            JsonObject cadastro = req("register", "user", "compatwindows", "email", "compatwindows@teste.com", "password", "senha123");
+            writer.println(Protocolo.GSON.toJson(cadastro));
+            conferir(!writer.checkError(), "Falha no println");
+            JsonObject resposta = lerCanonico(socket);
+            status(resposta, "201");
+            ValidacaoResposta.conferir(cadastro, resposta);
+            System.out.print("201");
+        }
+    }
+
+    /** ler() exige LF; texto() exige UTF-8 estrito; nenhum CR pode vir na resposta. */
+    private static JsonObject lerCanonico(Socket socket) throws IOException {
+        Protocolo.Linha linha = Protocolo.ler(socket.getInputStream());
+        conferir(linha != null && !linha.excedida(), "Resposta deve terminar em LF e caber no limite");
+        String texto = linha.texto();
+        conferir(texto.indexOf('\r') < 0, "Resposta deve usar LF, sem CR");
+        JsonObject resposta = Protocolo.interpretar(texto);
+        conferir(Contrato.mensagem(Protocolo.string(resposta, "op"), resposta), "Resposta fora do contrato");
+        RESPOSTAS.add(resposta);
+        return resposta;
+    }
+
+    private static JsonObject trocar(Socket socket, JsonObject pedido, String finalLinha) throws IOException {
+        socket.getOutputStream().write((Protocolo.GSON.toJson(pedido) + finalLinha).getBytes(StandardCharsets.UTF_8));
+        return lerCanonico(socket);
+    }
+
+    private static void erroInvalido(JsonObject resposta) {
+        conferir(resposta.equals(Protocolo.erro("Requisicao invalida")), "Esperado error / 400 / Requisicao invalida: " + resposta);
+    }
+
+    private static void interoperabilidade() {
+        caso("LF e CRLF aceitam cadastro, login, list_rooms e logout na mesma conexao", () -> {
+            for (String finalLinha : List.of("\n", "\r\n")) {
+                String nome = finalLinha.length() == 1 ? "compatlf" : "compatcrlf";
+                try (Socket socket = new Socket("127.0.0.1", porta)) {
+                    socket.setSoTimeout(5000);
+                    status(trocar(socket, req("register", "user", nome, "email", nome + "@teste.com", "password", "senha123"), finalLinha), "201");
+                    JsonObject login = trocar(socket, req("login", "email", nome + "@teste.com", "password", "senha123"), finalLinha);
+                    status(login, "200");
+                    String token = Protocolo.string(login, "token");
+                    status(trocar(socket, req("list_rooms", "token", token), finalLinha), "200");
+                    status(trocar(socket, req("logout", "token", token), finalLinha), "200");
+                }
+            }
+        });
+        caso("Cliente Java println com separador Windows recebe register 201", () -> {
+            int inicio = LOG_SERVIDOR.size();
+            Process processo = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                    "-Dline.separator=\r\n", "-cp", System.getProperty("java.class.path"),
+                    TesteComunicacao.class.getName(), "--println-crlf", String.valueOf(porta))
+                    .redirectErrorStream(true).start();
+            if (!processo.waitFor(10, TimeUnit.SECONDS)) {
+                processo.destroyForcibly();
+                throw new AssertionError("Cliente println nao encerrou");
+            }
+            String saida = new String(processo.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            conferir(processo.exitValue() == 0 && saida.equals("201"), "Cliente println falhou: " + saida);
+            conferir(logDesde(inicio).contains("[compat] framing CRLF aceito"), "CRLF do println nao foi diagnosticado");
+        });
+        caso("Somente um CR terminal e tolerado; CR interno e CR repetido sao rejeitados", () -> {
+            try (Socket socket = new Socket("127.0.0.1", porta)) {
+                socket.setSoTimeout(5000);
+                for (String texto : List.of("{\r\"op\":\"read_user\"}\n", "{\"op\":\"read_user\"}\r\r\n")) {
+                    socket.getOutputStream().write(texto.getBytes(StandardCharsets.UTF_8));
+                    erroInvalido(lerCanonico(socket));
+                }
+                status(trocar(socket, req("login", "email", "compatlf@teste.com", "password", "senha123"), "\n"), "200");
+            }
+        });
+        caso("LF interno delimita fragmentos invalidos e duas linhas seguintes sao independentes", () -> {
+            try (Socket socket = new Socket("127.0.0.1", porta)) {
+                socket.setSoTimeout(5000);
+                socket.getOutputStream().write(("{\"op\":\"log\nin\"}\n"
+                        + "{\"op\":\"login\",\"email\":\"ausente@teste.com\",\"password\":\"x\"}\r\n"
+                        + "{\"op\":\"read_user\"}\n").getBytes(StandardCharsets.UTF_8));
+                erroInvalido(lerCanonico(socket));
+                erroInvalido(lerCanonico(socket));
+                JsonObject login = lerCanonico(socket), leitura = lerCanonico(socket);
+                status(login, "401");
+                conferir("login_response".equals(Protocolo.string(login, "op")), "Primeira linha valida nao foi independente");
+                conferir("read_user_response".equals(Protocolo.string(leitura, "op")), "Segunda linha valida nao foi independente");
+                socket.setSoTimeout(100);
+                boolean semExtra = false;
+                try { socket.getInputStream().read(); } catch (SocketTimeoutException e) { semExtra = true; }
+                conferir(semExtra, "Servidor gerou resposta extra");
+            }
+        });
+        caso("JSON permanece estrito mesmo com CRLF", () -> {
+            try (Socket socket = new Socket("127.0.0.1", porta)) {
+                socket.setSoTimeout(5000);
+                for (String texto : List.of("{\"op\":\"login\",\"op\":\"read_user\"}", "{}{}", "[]", "null", "{",
+                        "{} lixo", "{\"op\":\"login\",}", "{\"op\":\"read_user\",\"extra\":{\"a\":1,\"a\":2}}")) {
+                    socket.getOutputStream().write((texto + "\r\n").getBytes(StandardCharsets.UTF_8));
+                    erroInvalido(lerCanonico(socket));
+                }
+                for (JsonObject pedido : List.of(req("login", "email", " admin@admin.com", "password", "admin"),
+                        req("login", "email", "admin@admin.com", "password", "admin "),
+                        req("register", "user", "Compat", "email", "compat@teste.com", "password", "senha123"))) {
+                    status(trocar(socket, pedido, "\r\n"), "400");
+                }
+                JsonObject tipoInvalido = req("login", "email", "admin@admin.com");
+                tipoInvalido.addProperty("password", 123);
+                status(trocar(socket, tipoInvalido, "\r\n"), "400");
+            }
+        });
+        caso("Limite conta CR e LF antes da compatibilidade, inclusive UTF-8 multibyte", () -> {
+            try (Socket socket = new Socket("127.0.0.1", porta)) {
+                socket.setSoTimeout(5000);
+                String base = "{\"op\":\"login\",\"email\":\"ausente@teste.com\",\"password\":\"x\",\"extra\":\"ação\"}";
+                for (String finalLinha : List.of("\n", "\r\n")) {
+                    int faltam = Protocolo.LIMITE_BYTES - (base + finalLinha).getBytes(StandardCharsets.UTF_8).length;
+                    String limite = base + " ".repeat(faltam) + finalLinha;
+                    conferir(limite.getBytes(StandardCharsets.UTF_8).length == 8192, "Fronteira deve ter 8192 bytes");
+                    socket.getOutputStream().write(limite.getBytes(StandardCharsets.UTF_8));
+                    status(lerCanonico(socket), "401");
+                    socket.getOutputStream().write((" " + limite).getBytes(StandardCharsets.UTF_8));
+                    JsonObject excedida = lerCanonico(socket);
+                    conferir(excedida.equals(Protocolo.erro("Mensagem excede o tamanho maximo")), "CRLF criou bypass do limite");
+                }
+                status(trocar(socket, req("login", "email", "ausente@teste.com", "password", "x"), "\r\n"), "401");
+            }
+        });
+        caso("Logs distinguem JSON, UTF-8 invalido, limite e CRLF; conexao continua", () -> {
+            int inicio = LOG_SERVIDOR.size();
+            try (Socket socket = new Socket("127.0.0.1", porta)) {
+                socket.setSoTimeout(5000);
+                socket.getOutputStream().write("{invalido}\n".getBytes(StandardCharsets.UTF_8));
+                erroInvalido(lerCanonico(socket));
+                // Cp1252 de ação: E7/E3 isolados nao sao UTF-8; nao ha fallback.
+                socket.getOutputStream().write("{\"op\":\"login\",\"extra\":\"ação\"}\n".getBytes(java.nio.charset.Charset.forName("windows-1252")));
+                erroInvalido(lerCanonico(socket));
+                for (byte[] bytes : List.of(new byte[] {(byte) 0xc0, (byte) 0xaf, '\n'},
+                        new byte[] {(byte) 0xc3, '\r', '\n'})) {
+                    socket.getOutputStream().write(bytes);
+                    erroInvalido(lerCanonico(socket));
+                }
+                socket.getOutputStream().write(("x".repeat(8192) + "\r\n").getBytes(StandardCharsets.UTF_8));
+                conferir(lerCanonico(socket).equals(Protocolo.erro("Mensagem excede o tamanho maximo")), "Erro de limite incorreto");
+                // A resposta seguinte garante que os diagnosticos anteriores ja foram escritos.
+                status(trocar(socket, req("login", "email", "ausente@teste.com", "password", "x"), "\r\n"), "401");
+                String logs = logDesde(inicio);
+                conferir(logs.contains("[protocolo] JSON invalido"), "Falta diagnostico de JSON");
+                conferir(logs.contains("[protocolo] [UTF-8 invalido; Base64]"), "Falta diagnostico de UTF-8");
+                conferir(logs.contains("[protocolo] [linha acima de 8192 bytes"), "Falta diagnostico de limite");
+                conferir(logs.contains("[compat] framing CRLF aceito"), "Falta diagnostico de CRLF");
+            }
+            status(chamar(req("login", "email", "ausente@teste.com", "password", "x")), "401");
+        });
+        caso("Recursos com acentos percorrem socket em UTF-8 sem alterar o contrato", () -> {
+            try (Socket socket = new Socket("127.0.0.1", porta)) {
+                socket.setSoTimeout(5000);
+                JsonObject login = trocar(socket, req("login", "email", "admin@admin.com", "password", "admin"), "\n");
+                status(login, "200");
+                String token = Protocolo.string(login, "token");
+                JsonObject sala = req("create_room", "token", token, "name", "Sala Compat", "capacity", "6", "location", "Bloco B");
+                sala.add("resources", Protocolo.GSON.toJsonTree(List.of("Programação", "ação", "ç", "ã", "áéíóú")));
+                sala.add("slots", Protocolo.GSON.toJsonTree(List.of("2M1")));
+                conferir(Contrato.mensagem("create_room", sala), "Dados UTF-8 devem respeitar schema de resources");
+                JsonObject criada = trocar(socket, sala, "\r\n");
+                status(criada, "201");
+                String id = Protocolo.string(criada, "room_id");
+                JsonObject leitura = trocar(socket, req("read_room", "token", token, "room_id", id), "\n");
+                status(leitura, "200");
+                conferir(leitura.getAsJsonArray("resources").equals(sala.getAsJsonArray("resources")), "UTF-8 sofreu perda ou normalizacao");
+                status(trocar(socket, req("check_availability", "token", token, "room_id", id, "date", "2030-01-07",
+                        "start_time", "07:30", "end_time", "08:20 "), "\r\n"), "400");
+                JsonObject reserva = req("create_reservation", "token", token, "room_id", id, "date", "2030-01-07",
+                        "start_time", "07:30", "end_time", "08:20", "topic", "Programação", "participants", "1");
+                status(trocar(socket, reserva, "\r\n"), "400");
+                status(trocar(socket, req("delete_room", "token", token, "room_id", id), "\n"), "200");
+                status(trocar(socket, req("logout", "token", token), "\n"), "200");
+            }
+        });
+        caso("ClienteTcp envia bytes UTF-8 e LF explicitos", () -> {
+            JsonObject pedido = req("login", "email", "ausente@teste.com", "password", "x", "extra", "ação ç ã áéíóú");
+            AtomicReference<byte[]> recebido = new AtomicReference<>();
+            try (Simulado simulado = new Simulado((socket, numero) -> {
+                Protocolo.Linha linha = Protocolo.ler(socket.getInputStream());
+                recebido.set(linha.bytes());
+                Protocolo.enviar(socket.getOutputStream(), Protocolo.resposta("login_response", "401", "Email ou senha incorretos"));
+            }); ClienteTcp cliente = new ClienteTcp("127.0.0.1", simulado.porta(), SILENCIO)) {
+                status(cliente.enviar(pedido), "401");
+                conferir(java.util.Arrays.equals(recebido.get(), Protocolo.GSON.toJson(pedido).getBytes(StandardCharsets.UTF_8)),
+                        "Cliente enviou charset diferente ou CR antes do LF");
+            }
+        });
+    }
+
+    private static String logDesde(int inicio) {
+        byte[] bytes = LOG_SERVIDOR.toByteArray();
+        return new String(bytes, inicio, bytes.length - inicio, StandardCharsets.UTF_8);
     }
 
     private static void validacoes() {

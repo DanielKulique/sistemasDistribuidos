@@ -8,6 +8,7 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketException;
 import java.net.SocketTimeoutException;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -63,7 +64,7 @@ public final class ServidorTcp implements AutoCloseable {
             while ((linha = Protocolo.ler(entrada)) != null) {
                 JsonObject resposta;
                 if (linha.excedida()) {
-                    log.println("[" + origem + "] C -> S [linha acima de " + Protocolo.LIMITE_BYTES
+                    log.println("[" + origem + "] C -> S [protocolo] [linha acima de " + Protocolo.LIMITE_BYTES
                             + " bytes; prefixo Base64] " + java.util.Base64.getEncoder().encodeToString(linha.bytes()));
                     resposta = Protocolo.erro("Mensagem excede o tamanho maximo");
                 } else {
@@ -71,12 +72,18 @@ public final class ServidorTcp implements AutoCloseable {
                     try {
                         String texto = linha.texto();
                         log.println("[" + origem + "] C -> S " + texto);
-                        req = Protocolo.interpretar(texto);
-                    } catch (RuntimeException | IOException e) {
-                        if (e instanceof java.nio.charset.CharacterCodingException) {
-                            log.println("[" + origem + "] C -> S [UTF-8 invalido; Base64] "
-                                    + java.util.Base64.getEncoder().encodeToString(linha.bytes()));
+                        // Apenas na recepcao do servidor, depois de delimitar e contar
+                        // todos os bytes (inclusive CR e LF). O parser continua estrito.
+                        if (texto.endsWith("\r")) {
+                            texto = texto.substring(0, texto.length() - 1);
+                            log.println("[" + origem + "] [compat] framing CRLF aceito");
                         }
+                        req = Protocolo.interpretar(texto);
+                    } catch (CharacterCodingException e) {
+                        log.println("[" + origem + "] C -> S [protocolo] [UTF-8 invalido; Base64] "
+                                + java.util.Base64.getEncoder().encodeToString(linha.bytes()));
+                    } catch (RuntimeException e) {
+                        log.println("[" + origem + "] [protocolo] JSON invalido ou CR/LF inesperado");
                         // JSON ou UTF-8 invalidos recebem uma resposta, mantendo a conexao.
                     }
                     if (req == null) {
