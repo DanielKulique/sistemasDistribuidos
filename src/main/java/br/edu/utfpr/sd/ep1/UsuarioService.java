@@ -6,11 +6,14 @@ import java.io.IOException;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 /** Autenticacao, whitelist e usuarios. Salas e reservas compartilham a mesma transacao. */
 public final class UsuarioService {
@@ -24,14 +27,20 @@ public final class UsuarioService {
     private final ReservaService reservas;
 
     public UsuarioService(RepositorioUsuarios repositorio, Clock clock) throws IOException {
+        this(repositorio, clock, System.err::println);
+    }
+
+    UsuarioService(RepositorioUsuarios repositorio, Clock clock, Consumer<String> avisos) throws IOException {
         this.repositorio = repositorio;
         this.clock = clock;
         this.salas = new SalaService(clock);
         this.reservas = new ReservaService(clock);
         if (repositorio.carregar().usuarios.stream().noneMatch(u -> u.role.equals("admin"))) repositorio.transacionar(banco -> {
             if (banco.usuarios.stream().noneMatch(u -> u.role.equals("admin"))) {
-                if (banco.usuarios.stream().anyMatch(u -> u.user.equals("admin") || u.email.equals("admin@admin.com")))
-                    throw new IllegalStateException("Conta inicial em conflito; preserve os dados e revise o cadastro admin existente");
+                if (banco.usuarios.stream().anyMatch(u -> u.user.equals("admin") || u.email.equals("admin@admin.com"))) {
+                    avisos.accept("Aviso: conta inicial em conflito. Revise o cadastro admin existente.");
+                    return new JsonObject();
+                }
                 Banco.Usuario admin = new Banco.Usuario();
                 admin.id = UUID.randomUUID().toString(); admin.user = "admin";
                 admin.email = "admin@admin.com"; admin.role = "admin";
@@ -49,22 +58,43 @@ public final class UsuarioService {
         JsonObject invalida = validar(req, op);
         if (invalida != null) return invalida;
 
-        return repositorio.transacionar(novo -> switch (op) {
-            case "register" -> cadastrar(novo, req);
-            case "login" -> login(novo, req);
-            default -> autenticada(novo, req, op);
+        return repositorio.transacionar(novo -> {
+            if (op.equals("create_reservation") && inicioNoPassado(req))
+                return resposta(op, "400", Contrato.erroFormato(op));
+            return switch (op) {
+                case "register" -> cadastrar(novo, req);
+                case "login" -> login(novo, req);
+                default -> autenticada(novo, req, op);
+            };
         });
     }
 
     private JsonObject validar(JsonObject req, String op) {
-        if (Contrato.mensagem(op, req)) return null;
-        boolean admin = op.equals("admin_update_user");
-        if ((admin || op.equals("update_user")) && Contrato.campo("token", req.get("token"))
-                && !req.has("email") && "".equals(Protocolo.string(req, "user"))
-                && "".equals(Protocolo.string(req, "password"))
-                && (!admin || (Contrato.campo("target_user", req.get("target_user")) && "".equals(Protocolo.string(req, "role")))))
+        if (op.equals("delete_user") && !Contrato.campo("token", req.get("token")))
+            return resposta(op, "400", "Token em formato invalido");
+        if (!Contrato.formatoRequisicao(op, req)) return resposta(op, "400", Contrato.erroFormato(op));
+        var campos = Contrato.esquema(op).getAsJsonObject("properties");
+        String data = campos.has("date") ? Protocolo.string(req, "date") : null;
+        String inicio = campos.has("start_time") ? Protocolo.string(req, "start_time") : null;
+        String fim = campos.has("end_time") ? Protocolo.string(req, "end_time") : null;
+        if ((data != null && !SalaService.dataValida(data))
+                || (data != null && inicio != null && !SalaService.periodoValido(inicio, fim))
+                || (op.equals("create_reservation") && inicioNoPassado(req)))
+            return resposta(op, "400", Contrato.erroFormato(op));
+        if (!Contrato.mensagem(op, req))
             return resposta(op, "400", "Nenhum dado para atualizar");
-        return resposta(op, "400", Contrato.erroFormato(op));
+        return null;
+    }
+
+    private boolean inicioNoPassado(JsonObject req) {
+        var inicio = LocalDateTime.parse(Protocolo.string(req, "date") + "T" + Protocolo.string(req, "start_time"));
+        return inicio.isBefore(LocalDateTime.ofInstant(clock.instant(), SalaService.FUSO));
+    }
+
+    record UsuarioLogado(String nome, String email, String perfil) { }
+
+    List<UsuarioLogado> usuariosLogados() throws IOException {
+        return repositorio.usuariosLogados(clock.millis() - VALIDADE_MS);
     }
 
     private JsonObject cadastrar(Banco novo, JsonObject req) {

@@ -3,7 +3,6 @@ package br.edu.utfpr.sd.ep1;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import java.time.Clock;
-import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 
@@ -15,7 +14,6 @@ final class ReservaService {
     JsonObject executar(Banco b, JsonObject req, Banco.Usuario autor, boolean admin) {
         String op = Protocolo.string(req, "op");
         String data = op.equals("create_reservation") || op.equals("list_reservations") ? Protocolo.string(req, "date") : null;
-        if (data != null && !SalaService.dataValida(data)) return resposta(op, "400", Contrato.erroFormato(op));
         if (op.equals("list_reservations")) {
             boolean todas = "all".equals(Protocolo.string(req, "scope"));
             if (todas && !admin) return resposta(op, "403", "Permissao insuficiente");
@@ -28,6 +26,7 @@ final class ReservaService {
         }
         Banco.Reserva r;
         boolean criar = op.equals("create_reservation");
+        LocalDateTime agora = LocalDateTime.ofInstant(clock.instant(), SalaService.FUSO);
         if (criar) {
             r = new Banco.Reserva(); r.usuarioId = autor.id;
             r.data = data; r.salaId = Protocolo.string(req, "room_id");
@@ -41,7 +40,7 @@ final class ReservaService {
                 JsonObject res = resposta(op, "200", "Consulta realizada com sucesso");
                 dados(b, r, true).entrySet().forEach(e -> res.add(e.getKey(), e.getValue())); return res;
             }
-            if (!LocalDateTime.parse(r.data + "T" + r.fim).isAfter(LocalDateTime.now(clock.withZone(SalaService.FUSO))))
+            if (!LocalDateTime.parse(r.data + "T" + r.fim).isAfter(agora))
                 return resposta(op, "409", "Reserva ja encerrada");
             if (op.equals("delete_reservation")) {
                 b.reservas.remove(r); return resposta(op, "200", "Reserva cancelada com sucesso");
@@ -49,20 +48,24 @@ final class ReservaService {
         }
         String inicio = valor(req, "start_time", r.inicio), fim = valor(req, "end_time", r.fim);
         String participantes = valor(req, "participants", criar ? null : Integer.toString(r.participantes));
-        if (!SalaService.periodoValido(inicio, fim) || LocalDate.parse(r.data).isBefore(LocalDate.now(clock.withZone(SalaService.FUSO))))
-            return resposta(op, "400", "Dados da reserva em formato invalido");
         Banco.Sala sala = SalaService.encontrar(b, r.salaId);
         if (sala == null) return resposta(op, "404", "Sala nao encontrada");
         int quantidade = Integer.parseInt(participantes);
-        if (quantidade > sala.capacidade) return resposta(op, "400", "Dados da reserva em formato invalido");
-        if (criar && !sala.status.equals("active")) return resposta(op, "409", "Sala indisponivel para reserva");
-        if (!SalaService.funcionamento(sala, r.data, inicio, fim)) return resposta(op, "409", "Horario fora do funcionamento da sala");
-        if (SalaService.conflito(b, sala.id, r.data, inicio, fim, criar ? "" : r.id))
-            return resposta(op, "409", "Sala ja reservada no periodo solicitado");
+        boolean novoInicio = !Protocolo.string(req, "start_time").isEmpty();
+        if (quantidade > sala.capacidade || !SalaService.periodoValido(inicio, fim)
+                || (!criar && novoInicio && LocalDateTime.parse(r.data + "T" + inicio).isBefore(agora)))
+            return resposta(op, "400", "Dados da reserva em formato invalido");
+        if (novoInicio || !Protocolo.string(req, "end_time").isEmpty()) {
+            if (!sala.status.equals("active")) return resposta(op, "409", "Sala indisponivel para reserva");
+            if (!SalaService.funcionamento(sala, r.data, inicio, fim))
+                return resposta(op, "409", "Horario fora do funcionamento da sala");
+            if (SalaService.conflito(b, sala.id, r.data, inicio, fim, criar ? "" : r.id))
+                return resposta(op, "409", "Sala ja reservada no periodo solicitado");
+        }
         if (criar) {
             if (b.proximaReservaId > 9999999999L) throw new IllegalStateException("IDs esgotados");
             r.id = Long.toString(b.proximaReservaId++); r.salaId = sala.id;
-            r.createdAt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").format(LocalDateTime.now(clock.withZone(SalaService.FUSO)));
+            r.createdAt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").format(agora);
         }
         r.inicio = inicio; r.fim = fim; r.participantes = quantidade;
         r.assunto = valor(req, "topic", r.assunto);

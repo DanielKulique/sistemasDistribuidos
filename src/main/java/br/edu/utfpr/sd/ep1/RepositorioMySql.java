@@ -9,6 +9,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -21,6 +22,22 @@ public final class RepositorioMySql implements RepositorioUsuarios {
     private final ConfiguracaoMySql config;
 
     public RepositorioMySql(ConfiguracaoMySql config) { this.config = config; }
+
+    @Override public List<UsuarioService.UsuarioLogado> usuariosLogados(long limite) throws IOException {
+        String sql = "SELECT u.nome,u.email,u.perfil FROM sessoes s JOIN usuarios u ON u.id=s.usuario_id"
+                + " WHERE s.ultimo_uso > ? ORDER BY u.nome";
+        try (Connection c = config.abrir(); var consulta = c.prepareStatement(sql)) {
+            consulta.setLong(1, limite);
+            try (var linhas = consulta.executeQuery()) {
+                List<UsuarioService.UsuarioLogado> ativos = new ArrayList<>();
+                while (linhas.next()) ativos.add(new UsuarioService.UsuarioLogado(
+                        linhas.getString(1), linhas.getString(2), linhas.getString(3)));
+                return List.copyOf(ativos);
+            }
+        } catch (SQLException e) {
+            throw new IOException("Falha ao consultar sessões (SQLState " + e.getSQLState() + ")", e);
+        }
+    }
 
     private static void iniciar(Connection c) throws SQLException {
         c.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);

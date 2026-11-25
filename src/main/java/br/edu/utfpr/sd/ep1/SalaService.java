@@ -29,7 +29,8 @@ final class SalaService {
     }
 
     static boolean dataValida(String data) {
-        try { LocalDate.parse(data); return true; } catch (RuntimeException e) { return false; }
+        try { return LocalDate.parse(data).getYear() > 0; }
+        catch (java.time.format.DateTimeParseException e) { return false; }
     }
 
     static boolean periodoValido(String inicio, String fim) {
@@ -73,19 +74,24 @@ final class SalaService {
         JsonObject obj = new JsonObject();
         obj.addProperty("room_id", s.id); obj.addProperty("name", s.nome);
         obj.addProperty("capacity", Integer.toString(s.capacidade)); obj.addProperty("location", s.local);
-        obj.add("resources", Protocolo.GSON.toJsonTree(s.recursos)); obj.addProperty("room_status", s.status);
+        JsonArray recursos = new JsonArray();
+        JsonObject esquemaRecurso = Contrato.DOCUMENTO.getAsJsonObject("schemas")
+                .getAsJsonObject("resources").getAsJsonObject("items");
+        for (String recurso : s.recursos) {
+            var item = new com.google.gson.JsonPrimitive(recurso);
+            if (Contrato.validar(item, esquemaRecurso)) recursos.add(item);
+        }
+        obj.add("resources", recursos); obj.addProperty("room_status", s.status);
         obj.add("slots", Protocolo.GSON.toJsonTree(s.slots));
         return obj;
     }
 
     JsonObject executar(Banco b, JsonObject req, Banco.Usuario autor, boolean admin) {
         String op = Protocolo.string(req, "op");
-        var campos = Contrato.DOCUMENTO.getAsJsonObject("messages").getAsJsonObject(op).getAsJsonObject("properties");
+        var campos = Contrato.esquema(op).getAsJsonObject("properties");
         String data = campos.has("date") ? Protocolo.string(req, "date") : null;
         String inicio = campos.has("start_time") ? Protocolo.string(req, "start_time") : null;
         String fim = campos.has("end_time") ? Protocolo.string(req, "end_time") : null;
-        if ((data != null && !dataValida(data)) || (inicio != null && !periodoValido(inicio, fim)))
-            return resposta(op, "400", Contrato.erroFormato(op));
         if (op.equals("create_room")) {
             String nome = Protocolo.string(req, "name");
             if (b.salas.stream().anyMatch(s -> s.nome.equals(nome))) return resposta(op, "409", "Sala ja cadastrada");
@@ -120,7 +126,10 @@ final class SalaService {
         if (op.equals("read_room")) {
             JsonObject res = resposta(op, "200", "Consulta realizada com sucesso");
             dados(s).entrySet().forEach(e -> res.add(e.getKey(), e.getValue()));
-            if (data != null) res.add("agenda", agenda(b, s, data, autor, admin));
+            if (data != null) {
+                res.addProperty("date", data);
+                res.add("agenda", agenda(b, s, data, autor, admin));
+            }
             return res;
         }
         LocalDateTime agora = LocalDateTime.now(clock.withZone(FUSO));
@@ -137,15 +146,16 @@ final class SalaService {
         if (!capacidade.isEmpty() && b.reservas.stream().anyMatch(r -> r.salaId.equals(s.id)
                 && r.participantes > Integer.parseInt(capacidade)
                 && LocalDateTime.parse(r.data + "T" + r.fim).isAfter(agora))) {
-            // Pendencia explicita do protocolo: 409 exigido, mensagem ainda nao definida.
-            return resposta(op, "409", "Sala possui reservas ativas");
+            return resposta(op, "409", "Capacidade menor que participantes de reservas ativas");
         }
         if (!nome.isEmpty()) s.nome = nome;
         if (!capacidade.isEmpty()) s.capacidade = Integer.parseInt(capacidade);
         String local = Protocolo.string(req, "location"), status = Protocolo.string(req, "room_status");
         if (!local.isEmpty()) s.local = local;
         if (!status.isEmpty()) s.status = status;
-        s.recursos = lista(req.getAsJsonArray("resources"));
+        JsonArray recursos = req.getAsJsonArray("resources");
+        if (recursos != null && !recursos.isEmpty())
+            s.recursos = Contrato.campo("apagar_lista", recursos) ? new ArrayList<>() : lista(recursos);
         if (req.has("slots") && !req.getAsJsonArray("slots").isEmpty()) s.slots = lista(req.getAsJsonArray("slots"));
         return resposta(op, "200", "Sala atualizada com sucesso");
     }

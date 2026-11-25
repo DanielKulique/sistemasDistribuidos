@@ -1,5 +1,6 @@
 package br.edu.utfpr.sd.ep1;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -124,8 +125,8 @@ public final class TesteComunicacao {
     }
 
     private static JsonObject ler(Socket socket) throws IOException {
-        Protocolo.Linha linha = Protocolo.ler(socket.getInputStream());
-        if (linha == null || linha.excedida()) throw new IOException("Resposta ausente ou acima do limite");
+        Protocolo.Linha linha = Protocolo.lerResposta(socket.getInputStream());
+        if (linha == null) throw new IOException("Resposta ausente");
         JsonObject res = Protocolo.interpretar(linha.texto());
         RESPOSTAS.add(res);
         return res;
@@ -255,10 +256,10 @@ public final class TesteComunicacao {
         }
     }
 
-    /** ler() exige LF; texto() exige UTF-8 estrito; nenhum CR pode vir na resposta. */
+    /** A saída do servidor precisa de LF e UTF-8 estrito. */
     private static JsonObject lerCanonico(Socket socket) throws IOException {
-        Protocolo.Linha linha = Protocolo.ler(socket.getInputStream());
-        conferir(linha != null && !linha.excedida(), "Resposta deve terminar em LF e caber no limite");
+        Protocolo.Linha linha = Protocolo.lerResposta(socket.getInputStream());
+        conferir(linha != null, "Resposta deve terminar em LF");
         String texto = linha.texto();
         conferir(texto.indexOf('\r') < 0, "Resposta deve usar LF, sem CR");
         JsonObject resposta = Protocolo.interpretar(texto);
@@ -295,14 +296,14 @@ public final class TesteComunicacao {
             int inicio = LOG_SERVIDOR.size();
             Process processo = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
                     "-Dline.separator=\r\n", "-cp", System.getProperty("java.class.path"),
-                    TesteComunicacao.class.getName(), "--println-crlf", String.valueOf(porta))
-                    .redirectErrorStream(true).start();
+                    TesteComunicacao.class.getName(), "--println-crlf", String.valueOf(porta)).start();
             if (!processo.waitFor(10, TimeUnit.SECONDS)) {
                 processo.destroyForcibly();
                 throw new AssertionError("Cliente println nao encerrou");
             }
             String saida = new String(processo.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-            conferir(processo.exitValue() == 0 && saida.equals("201"), "Cliente println falhou: " + saida);
+            String diagnostico = new String(processo.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
+            conferir(processo.exitValue() == 0 && saida.equals("201"), "Cliente println falhou: " + saida + diagnostico);
             conferir(logDesde(inicio).contains("[compat] framing CRLF aceito"), "CRLF do println nao foi diagnosticado");
         });
         caso("Somente um CR terminal e tolerado; CR interno e CR repetido sao rejeitados", () -> {
@@ -394,7 +395,7 @@ public final class TesteComunicacao {
             }
             status(chamar(req("login", "email", "ausente@teste.com", "password", "x")), "401");
         });
-        caso("Recursos com acentos percorrem socket em UTF-8 sem alterar o contrato", () -> {
+        caso("UTF-8 com acentos é recebido e validado conforme o contrato", () -> {
             try (Socket socket = new Socket("127.0.0.1", porta)) {
                 socket.setSoTimeout(5000);
                 JsonObject login = trocar(socket, req("login", "email", "admin@admin.com", "password", "admin"), "\n");
@@ -403,7 +404,12 @@ public final class TesteComunicacao {
                 JsonObject sala = req("create_room", "token", token, "name", "Sala Compat", "capacity", "6", "location", "Bloco B");
                 sala.add("resources", Protocolo.GSON.toJsonTree(List.of("Programação", "ação", "ç", "ã", "áéíóú")));
                 sala.add("slots", Protocolo.GSON.toJsonTree(List.of("2M1")));
-                conferir(Contrato.mensagem("create_room", sala), "Dados UTF-8 devem respeitar schema de resources");
+                conferir(!Contrato.mensagem("create_room", sala), "Recursos com acentos não atendem ao schema 2.9.2");
+                JsonObject invalida = trocar(socket, sala, "\r\n");
+                status(invalida, "400");
+                conferir("Dados da sala em formato invalido".equals(Protocolo.string(invalida, "message")),
+                        "UTF-8 válido deve receber o erro de formato da operação");
+                sala.add("resources", Protocolo.GSON.toJsonTree(List.of("Projetor", "Quadro")));
                 JsonObject criada = trocar(socket, sala, "\r\n");
                 status(criada, "201");
                 String id = Protocolo.string(criada, "room_id");
@@ -513,7 +519,7 @@ public final class TesteComunicacao {
                     "{\"op\":\"login_response\",\"status\":\"200\",\"message\":\"Login realizado com sucesso\",\"token\":\"" + "a".repeat(64) + "\",\"role\":\"outro\"}",
                     "{\"op\":\"logout_response\",\"status\":\"200\",\"message\":\"Logout realizado com sucesso\"}")) rejeitar("login", texto);
         });
-        caso("UTF-8 invalido e resposta acima do limite sao rejeitados sem reenvio", () -> {
+        caso("UTF-8 inválido e JSON inválido extenso são rejeitados sem reenvio", () -> {
             for (byte[] bytes : List.of(new byte[] {(byte) 0xc3, '\n'}, ("x".repeat(9000) + "\n").getBytes(StandardCharsets.UTF_8))) {
                 try (Simulado simulado = new Simulado((socket, numero) -> {
                     Protocolo.ler(socket.getInputStream());
@@ -523,6 +529,26 @@ public final class TesteComunicacao {
                     try { cliente.enviar(pedidoCliente("logout")); } catch (ErroProtocoloException e) { rejeitou = true; }
                     conferir(rejeitou && simulado.pedidos.get() == 1, "Resposta invalida foi tratada como falha de conexao");
                 }
+            }
+        });
+        caso("Cliente aceita resposta válida acima de 8192 bytes", () -> {
+            JsonObject res = Protocolo.resposta("list_rooms_response", "200", "Consulta realizada com sucesso");
+            JsonArray salas = new JsonArray();
+            for (int id = 1; id <= 140; id++) {
+                salas.add(req("modelo", "room_id", Integer.toString(id), "name", "Sala de Estudo",
+                        "capacity", "6", "location", "Bloco A", "room_status", "active"));
+                JsonObject sala = salas.get(id - 1).getAsJsonObject();
+                sala.remove("op");
+                sala.add("resources", new JsonArray());
+                sala.add("slots", Protocolo.GSON.toJsonTree(List.of("2M1")));
+            }
+            res.addProperty("count", "140");
+            res.add("rooms", salas);
+            String texto = Protocolo.GSON.toJson(res);
+            conferir(texto.getBytes(StandardCharsets.UTF_8).length > 8192, "Resposta deve superar limite de requisição");
+            try (Simulado simulado = responder(texto); ClienteTcp cliente = new ClienteTcp("127.0.0.1", simulado.porta(), SILENCIO)) {
+                conferir(res.equals(cliente.enviar(pedidoCliente("list_rooms"))), "Listagem longa deve chegar completa");
+                conferir(simulado.pedidos.get() == 1, "Listagem longa não dispara reenvio");
             }
         });
         caso("Requisicao local acima do limite nao abre conexao nem envia dados", () -> {

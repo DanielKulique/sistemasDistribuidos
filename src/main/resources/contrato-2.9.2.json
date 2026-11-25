@@ -1,6 +1,6 @@
 {
-  "version": "2.8.0",
-  "sha256": "57964822b0858b3dc8c0222a358f6d884f3ca98ef363ae2353c8f7f797186a94",
+  "version": "2.9.2",
+  "sha256": "47b39a9300cc9b4b0b16f2b6560635fe03f5e81fc45c9efd49647022fc2b0b20",
   "schemas": {
     "op": {
       "type": "string",
@@ -53,7 +53,8 @@
     "email": {
       "type": "string",
       "pattern": "^[a-z0-9._-]+@[a-z0-9-]+(\\.[a-z0-9-]+)*\\.[a-z]{2,}$",
-      "description": "Único no sistema. Aceita domínios com vários níveis e hífen (.com.br, .edu.br, alunos.utfpr.edu.br) e \"_\" ou \"-\" antes do @ (v2.1). Definido no register e não pode ser alterado depois (RNF 5.c).",
+      "maxLength": 100,
+      "description": "Até 100 caracteres (v2.9.1). Único no sistema. Aceita domínios com vários níveis e hífen (.com.br, .edu.br, alunos.utfpr.edu.br) e \"_\" ou \"-\" antes do @ (v2.1). Definido no register e não pode ser alterado depois (RNF 5.c).",
       "examples": [
         "joao.silva@email.com",
         "maria.souza@alunos.utfpr.edu.br"
@@ -110,9 +111,14 @@
     "resources": {
       "type": "array",
       "items": {
-        "type": "string"
+        "type": "string",
+        "pattern": "^[A-Za-z0-9 -]{1,30}$",
+        "not": {
+          "const": "0",
+          "description": "O recurso \"0\" é reservado: no update_room, [\"0\"] apaga todos os recursos (regra 9.7)."
+        }
       },
-      "description": "Lista de recursos da sala. Array vazio quando não houver.",
+      "description": "Lista de recursos da sala, sem acentos. Array vazio quando não houver.",
       "examples": [
         [
           "projetor",
@@ -138,8 +144,8 @@
     },
     "date": {
       "type": "string",
-      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
-      "description": "Formato ISO AAAA-MM-DD. Não se reserva data passada (400).",
+      "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$",
+      "description": "Formato ISO AAAA-MM-DD. Data inexistente no calendário (ex.: 2026-02-30) → 400. Reserva não pode começar no passado (regra 9.3); consultas aceitam datas passadas (regra 9.4).",
       "examples": [
         "2026-09-15"
       ]
@@ -310,7 +316,18 @@
         "type": "string"
       },
       "maxItems": 0,
-      "description": "Em update_room, slots vazio mantém os horários atuais."
+      "description": "Em update_room, [] (ou a chave ausente) em resources ou slots mantém o valor atual (regra 2.11)."
+    },
+    "apagar_lista": {
+      "title": "[\"0\"] (apagar todos)",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "const": "0"
+      },
+      "minItems": 1,
+      "maxItems": 1,
+      "description": "Em update_room, [\"0\"] em resources apaga todos os recursos da sala (regra 9.7)."
     },
     "topic": {
       "type": "string",
@@ -592,7 +609,7 @@
     "E400_nada_para_atualizar": {
       "title": "400 · Nenhum dado para atualizar",
       "type": "object",
-      "description": "Atualização de usuário com todos os campos vazios (\"\"), sem nada para mudar (v2.4).",
+      "description": "Atualização com todos os campos vazios (\"\" e []), sem nada para mudar (regra 2.13).",
       "properties": {
         "status": {
           "const": "400"
@@ -780,6 +797,19 @@
         },
         "message": {
           "const": "Sala possui reservas ativas"
+        }
+      }
+    },
+    "E409_capacidade": {
+      "title": "409 · Capacidade menor que participantes de reservas ativas",
+      "type": "object",
+      "description": "update_room com capacity menor que os participants de uma reserva ativa da sala (regra 9.6).",
+      "properties": {
+        "status": {
+          "const": "409"
+        },
+        "message": {
+          "const": "Capacidade menor que participantes de reservas ativas"
         }
       }
     },
@@ -1298,6 +1328,9 @@
         },
         {
           "$ref": "#/components/schemas/E400_senha"
+        },
+        {
+          "$ref": "#/components/schemas/E400_token"
         },
         {
           "$ref": "#/components/schemas/E401_token"
@@ -2000,7 +2033,7 @@
     },
     "update_room": {
       "type": "object",
-      "description": "Campo \"\" = não alterar. `resources` é enviado como lista completa.",
+      "description": "Campo \"\" (ou [] nas listas) = não alterar, mas pelo menos um precisa vir preenchido (regra 2.13). `resources`: ausente ou [] mantém, lista nova substitui, [\"0\"] apaga todos.",
       "required": [
         "op",
         "token",
@@ -2008,7 +2041,6 @@
         "name",
         "capacity",
         "location",
-        "resources",
         "room_status"
       ],
       "properties": {
@@ -2056,7 +2088,18 @@
           ]
         },
         "resources": {
-          "$ref": "#/components/schemas/resources"
+          "description": "Nova lista completa de recursos; ausente ou [] para manter; [\"0\"] para apagar todos (regra 9.7).",
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/resources"
+            },
+            {
+              "$ref": "#/components/schemas/lista_vazia"
+            },
+            {
+              "$ref": "#/components/schemas/apagar_lista"
+            }
+          ]
         },
         "room_status": {
           "description": "Novo estado, ou \"\" para manter.",
@@ -2080,7 +2123,43 @@
             }
           ]
         }
-      }
+      },
+      "allOf": [
+        {
+          "not": {
+            "description": "Todos os campos vazios (\"\" e []): não há nada para atualizar (regra 2.13).",
+            "x-message": "Nenhum dado para atualizar",
+            "required": [
+              "name",
+              "capacity",
+              "location",
+              "room_status"
+            ],
+            "properties": {
+              "name": {
+                "const": ""
+              },
+              "capacity": {
+                "const": ""
+              },
+              "location": {
+                "const": ""
+              },
+              "room_status": {
+                "const": ""
+              },
+              "resources": {
+                "type": "array",
+                "maxItems": 0
+              },
+              "slots": {
+                "type": "array",
+                "maxItems": 0
+              }
+            }
+          }
+        }
+      ]
     },
     "update_room_response": {
       "type": "object",
@@ -2118,6 +2197,9 @@
           "$ref": "#/components/schemas/E400_sala"
         },
         {
+          "$ref": "#/components/schemas/E400_nada_para_atualizar"
+        },
+        {
           "$ref": "#/components/schemas/E401_token"
         },
         {
@@ -2128,6 +2210,9 @@
         },
         {
           "$ref": "#/components/schemas/E409_sala_cadastrada"
+        },
+        {
+          "$ref": "#/components/schemas/E409_capacidade"
         },
         {
           "$ref": "#/components/schemas/E500"
@@ -2605,7 +2690,7 @@
     },
     "update_reservation": {
       "type": "object",
-      "description": "Campo \"\" = não alterar. room_id e date não podem ser alterados.",
+      "description": "Campo \"\" = não alterar, mas pelo menos um precisa vir preenchido (regra 2.13). As chaves room_id e date são proibidas (400, regra 9.10).",
       "required": [
         "op",
         "token",
@@ -2670,7 +2755,51 @@
             }
           ]
         }
-      }
+      },
+      "allOf": [
+        {
+          "not": {
+            "description": "A chave `date` não pode ser enviada: o dia da reserva não muda (regra 9.10).",
+            "required": [
+              "date"
+            ]
+          }
+        },
+        {
+          "not": {
+            "description": "A chave `room_id` não pode ser enviada: a sala da reserva não muda (regra 9.10).",
+            "required": [
+              "room_id"
+            ]
+          }
+        },
+        {
+          "not": {
+            "description": "`start_time`, `end_time`, `topic` e `participants` vazios: não há nada para atualizar (regra 2.13).",
+            "x-message": "Nenhum dado para atualizar",
+            "required": [
+              "start_time",
+              "end_time",
+              "topic",
+              "participants"
+            ],
+            "properties": {
+              "start_time": {
+                "const": ""
+              },
+              "end_time": {
+                "const": ""
+              },
+              "topic": {
+                "const": ""
+              },
+              "participants": {
+                "const": ""
+              }
+            }
+          }
+        }
+      ]
     },
     "update_reservation_response": {
       "type": "object",
@@ -2708,6 +2837,9 @@
           "$ref": "#/components/schemas/E400_reserva"
         },
         {
+          "$ref": "#/components/schemas/E400_nada_para_atualizar"
+        },
+        {
           "$ref": "#/components/schemas/E401_token"
         },
         {
@@ -2721,6 +2853,9 @@
         },
         {
           "$ref": "#/components/schemas/E409_encerrada"
+        },
+        {
+          "$ref": "#/components/schemas/E409_sala_indisponivel"
         },
         {
           "$ref": "#/components/schemas/E409_fora_funcionamento"
@@ -2804,7 +2939,7 @@
     },
     "linha_invalida": {
       "type": "string",
-      "description": "JSON malformado, `op` desconhecida ou linha com mais de 8192 bytes (incluindo o `\\n`)."
+      "description": "JSON malformado, JSON que não é objeto, objeto sem `op`, `op` desconhecida ou linha com mais de 8192 bytes (incluindo o `\\n`). Regra 4.1."
     },
     "error": {
       "type": "object",

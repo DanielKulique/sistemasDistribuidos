@@ -110,6 +110,7 @@ public final class TesteGuiEp2 {
                         Component c=componente(dialog,campo);
                         if(c instanceof JTextComponent t)t.setText(valor);
                         if(c instanceof JCheckBox b)b.setSelected(Boolean.parseBoolean(valor));
+                        if(c instanceof JComboBox<?> combo)combo.setSelectedItem(valor);
                     });
                     JOptionPane pane=encontrarPane(dialog);
                     if(pane!=null){pane.setValue(JOptionPane.OK_OPTION);if(!op.startsWith("delete_")&&!op.equals("admin_delete_user"))timer.stop();}

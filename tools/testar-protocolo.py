@@ -13,7 +13,7 @@ import urllib.request
 import zipfile
 
 root = Path(__file__).resolve().parents[1]
-commit = "342bbcf167977e445c9261610d7992c0dbc59ccf"
+commit = "b769bf9f21960684ff059eb22554fc7cee222ac5"
 config = (root / (sys.argv[1] if len(sys.argv) > 1 else "config/mysql-test.properties")).resolve()
 keys = dict(line.split("=", 1) for line in config.read_text(encoding="utf-8").splitlines()
             if line and not line.lstrip().startswith(("#", "!")) and "=" in line)
@@ -37,7 +37,7 @@ if not (destino / "asyncapi.yaml").exists() or (destino / "asyncapi.yaml").read_
         alvo.parent.mkdir(parents=True, exist_ok=True)
         alvo.write_bytes(arquivo.read(nome))
 assert (destino / "asyncapi.yaml").read_bytes() == spec.read_bytes()
-assert hashlib.sha256(spec.read_bytes()).hexdigest() == "57964822b0858b3dc8c0222a358f6d884f3ca98ef363ae2353c8f7f797186a94"
+assert hashlib.sha256(spec.read_bytes()).hexdigest() == "47b39a9300cc9b4b0b16f2b6560635fe03f5e81fc45c9efd49647022fc2b0b20"
 with socket.socket() as sock:
     sock.bind(("127.0.0.1", 0))
     porta = sock.getsockname()[1]

@@ -77,9 +77,7 @@ public final class TesteEp2 {
         JsonObject res;
         try (ClienteTcp cliente = new ClienteTcp("127.0.0.1", porta, SILENCIO)) { res = cliente.enviar(req); }
         ok(status.equals(Protocolo.string(res, "status")), "Esperado " + status + ", recebido " + res + " para " + req.get("op"));
-        boolean excecao = "update_room".equals(Protocolo.string(req, "op")) && status.equals("409")
-                && "Sala possui reservas ativas".equals(Protocolo.string(res, "message"));
-        ok(excecao || Contrato.mensagem(Protocolo.string(res, "op"), res), "Resposta fora do contrato: " + res);
+        ok(Contrato.mensagem(Protocolo.string(res, "op"), res), "Resposta fora do contrato: " + res);
         JsonObject captura = new JsonObject(); captura.add("request", req); captura.add("response", res);
         synchronized (CAPTURAS) { CAPTURAS.add(captura); }
         return res;
@@ -146,7 +144,7 @@ public final class TesteEp2 {
         chamar(sala("create_room", admin, null, "Sala A", "6", null), "400");
         chamar(sala("create_room", admin, null, "Sala A", "6", null, "2M1", "2M1"), "400");
         JsonObject cadastro = sala("create_room", admin, null, "Sala A", "6", null, "2M1", "2M2", "2M3", "3T1");
-        cadastro.getAsJsonArray("resources").add("projeção");
+        cadastro.getAsJsonArray("resources").add("projetor");
         cadastro.addProperty("date", "campo desconhecido"); cadastro.addProperty("start_time", "ignorado");
         String id = Protocolo.string(chamar(cadastro, "201"), "room_id");
         chamar(cadastro, "409");
@@ -154,7 +152,7 @@ public final class TesteEp2 {
         String data = LocalDate.now(CLOCK.withZone(SalaService.FUSO)).with(TemporalAdjusters.next(DayOfWeek.MONDAY)).toString();
         JsonObject leitura = chamar(req("read_room", beta, "room_id", id, "date", data), "200");
         ok(leitura.getAsJsonArray("agenda").size() == 3, "Agenda ordenada por dia e aula");
-        ok(leitura.getAsJsonArray("resources").get(0).getAsString().equals("projeção"), "Recursos UTF-8 persistidos sem perda");
+        ok(leitura.getAsJsonArray("resources").get(0).getAsString().equals("projetor"), "Recursos persistidos sem perda");
         chamar(req("read_room", beta, "room_id", id, "start_time", "ignorado"), "200");
         chamar(req("read_room", beta, "room_id", id, "date", "2026-02-30"), "400");
         JsonObject livre = chamar(req("list_rooms", beta), "200");
@@ -176,7 +174,8 @@ public final class TesteEp2 {
         JsonObject primeiro = agenda.getAsJsonArray("agenda").get(0).getAsJsonObject();
         ok(primeiro.get("user").getAsString().equals("alfa") && !primeiro.has("reservation_id"), "Agenda publica dono, protege id de terceiro");
         ok(chamar(req("read_room", admin, "room_id", id, "date", data), "200").getAsJsonArray("agenda").get(0).getAsJsonObject().has("reservation_id"), "Admin ve id da reserva");
-        chamar(sala("update_room", admin, id, "", "2", ""), "409");
+        ok("Capacidade menor que participantes de reservas ativas".equals(Protocolo.string(
+                chamar(sala("update_room", admin, id, "", "2", ""), "409"), "message")), "Conflito de capacidade oficial");
         JsonObject atualizar = sala("update_room", admin, id, "Sala Nova", "8", "inactive"); atualizar.remove("slots");
         chamar(atualizar, "200");
         chamar(reserva(alfa, id, data, "09:10", "10:00"), "409");

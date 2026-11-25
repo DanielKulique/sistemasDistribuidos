@@ -55,7 +55,7 @@ public final class TesteGui {
                 conferir(memoria.carregar().usuarios.stream().filter(u -> u.role.equals("user")).count() == 1, "Cadastro pela GUI");
                 preencher("senha", "errada");
                 clicar("entrar", "401");
-                conferir(habilitado("host"), "Login incorreto deve manter tela de acesso");
+                conferir(visivel("acesso"), "Login incorreto deve manter tela de acesso");
                 preencher("senha", "senha123");
                 clicar("entrar", "200");
                 conferir(!habilitado("host"), "Servidor deve ficar fixo durante a sessao");
@@ -72,7 +72,7 @@ public final class TesteGui {
                 clicar("excluir", "403");
                 conferir(!habilitado("host"), "Exclusao com senha errada deve manter sessao");
                 clicar("logout", "200");
-                conferir(habilitado("host"), "Logout deve liberar servidor");
+                conferir(visivel("acesso") && habilitado("desconectar"), "Logout retorna ao acesso e permite desconectar");
                 preencher("senha", "nova123");
                 clicar("entrar", "200");
                 preencher("senhaExclusao", "nova123");
@@ -131,6 +131,11 @@ public final class TesteGui {
     private static boolean habilitado(String nome) throws Exception {
         boolean[] resultado = new boolean[1];
         SwingUtilities.invokeAndWait(() -> resultado[0] = componente(tela, nome).isEnabled());
+        return resultado[0];
+    }
+    private static boolean visivel(String nome) throws Exception {
+        boolean[] resultado = new boolean[1];
+        SwingUtilities.invokeAndWait(() -> resultado[0] = componente(tela, nome).isVisible());
         return resultado[0];
     }
     private static void clicar(String nome, String status) throws Exception {

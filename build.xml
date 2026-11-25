@@ -31,6 +31,11 @@
       <classpath refid="runtime"/><arg value="${port}"/><arg value="${mysql.config}"/>
     </java>
   </target>
+  <target name="run-server-gui" depends="compile" description="Servidor TCP com interface Swing">
+    <java classname="br.edu.utfpr.sd.ep1.Servidor" fork="true" failonerror="true" dir="${basedir}">
+      <classpath refid="runtime"/><arg value="--gui"/><arg value="${port}"/><arg value="${mysql.config}"/>
+    </java>
+  </target>
   <target name="run-client" depends="compile" description="Somente interface grafica">
     <java classname="br.edu.utfpr.sd.ep1.Cliente" fork="true" failonerror="true" dir="${basedir}">
       <classpath refid="runtime"/><arg value="${host}"/><arg value="${port}"/>
@@ -58,10 +63,18 @@
     <java classname="br.edu.utfpr.sd.ep1.TesteGui" fork="true" failonerror="true" dir="${basedir}"><classpath refid="tests"/></java>
     <java classname="br.edu.utfpr.sd.ep1.TesteAplicacao" fork="true" failonerror="true" dir="${basedir}"><classpath refid="tests"/><arg value="${mysql.test.config}"/></java>
     <antcall target="test-ep2"/>
+    <antcall target="test-ep3"/>
   </target>
   <target name="test-ep2" depends="compile-tests" description="EP-2 com MySQL real e GUI">
     <java classname="br.edu.utfpr.sd.ep1.TesteEp2" fork="true" failonerror="true" dir="${basedir}"><classpath refid="tests"/><arg value="${mysql.test.config}"/></java>
     <java classname="br.edu.utfpr.sd.ep1.TesteGuiEp2" fork="true" failonerror="true" dir="${basedir}"><classpath refid="tests"/><arg value="${mysql.test.config}"/></java>
+  </target>
+  <target name="test-ep3-db" depends="compile-tests" description="EP-3 funcional e concorrência com MySQL/MariaDB">
+    <java classname="br.edu.utfpr.sd.ep1.TesteEp3" fork="true" failonerror="true" dir="${basedir}"><classpath refid="tests"/><arg value="${mysql.test.config}"/></java>
+    <java classname="br.edu.utfpr.sd.ep1.TesteConcorrenciaEp3" fork="true" failonerror="true" dir="${basedir}"><classpath refid="tests"/><arg value="${mysql.test.config}"/></java>
+  </target>
+  <target name="test-ep3" depends="test-ep3-db" description="EP-3 completa, incluindo Swing">
+    <java classname="br.edu.utfpr.sd.ep1.TesteGuiEp3" fork="true" failonerror="true" dir="${basedir}"><classpath refid="tests"/><arg value="${mysql.test.config}"/></java>
   </target>
   <target name="clean" description="Limpa apenas resultados de compilacao; preserva data">
     <delete dir="build/classes"/><delete dir="build/test-classes"/>

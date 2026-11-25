@@ -1,20 +1,14 @@
-# EP-2 — Reserva de salas com MySQL e TCP
+# EP-3 — Reserva de salas com MySQL e TCP
 
-Projeto Java 17+, Swing, sockets TCP e persistência principal em MySQL/MariaDB via JDBC. A execução normal do servidor e a execução integrada do NetBeans usam `RepositorioMySql`. `RepositorioArquivo` permanece para compatibilidade e regressão isolada; arquivos JSON antigos não são importados automaticamente.
+Projeto com JDK 17 ou superior, interfaces Swing independentes, TCP e MySQL/MariaDB via JDBC. Os JARs de Gson e MariaDB Connector/J já estão em `lib/`. O servidor e a execução integrada do NetBeans usam `RepositorioMySql`. O repositório JSON atende aos testes legados de arquivo. A demonstração está no [roteiro da EP-3](docs/EP3-ROTEIRO-AVALIACAO.md).
 
 ## Protocolo fixado
 
-A fonte de verdade é [docs/asyncapi.yaml](docs/asyncapi.yaml), copiada sem adaptações do protocolo **2.8.0**, datado de **04/11/2026**:
+A implementação segue o AsyncAPI oficial **2.9.2**, do commit `b769bf9f21960684ff059eb22554fc7cee222ac5`. O SHA-256 do YAML publicado é `47b39a9300cc9b4b0b16f2b6560635fe03f5e81fc45c9efd49647022fc2b0b20`. [Protocolo publicado](https://pedrosalvatori.github.io/protocolo-reserva-salas/), [fonte fixada](https://raw.githubusercontent.com/pedrosalvatori/protocolo-reserva-salas/b769bf9f21960684ff059eb22554fc7cee222ac5/asyncapi.yaml), [cópia local](docs/asyncapi.yaml).
 
-- Commit: `342bbcf167977e445c9261610d7992c0dbc59ccf`.
-- [Arquivo imutável](https://raw.githubusercontent.com/pedrosalvatori/protocolo-reserva-salas/342bbcf167977e445c9261610d7992c0dbc59ccf/asyncapi.yaml).
-- SHA-256: `57964822b0858b3dc8c0222a358f6d884f3ca98ef363ae2353c8f7f797186a94`.
+`src/main/resources/contrato-2.9.2.json` deriva desse YAML e acompanha a aplicação. Para regenerá-lo, execute `python3 tools/gerar-contrato.py` com PyYAML. Python e Node.js são opcionais para a aplicação. As diferenças da 2.8.0 estão no [relatório da EP-3](docs/EP3-RELATORIO.md).
 
-`src/main/resources/contrato-2.8.0.json` é derivado desse YAML e acompanha os JARs. `Contrato` valida os campos e `ValidacaoResposta` valida as respostas contra esses schemas. Para regenerar o recurso: `python3 tools/gerar-contrato.py` (requer PyYAML apenas nessa tarefa de desenvolvimento). Compilar e executar Java não requer Python, Node ou downloads.
-
-**Exceção acordada para a pendência de capacidade:** o contrato exige 409 ao reduzir uma sala abaixo dos participantes de uma reserva futura, mas não define sua mensagem nem inclui a variante no schema de `update_room_response`. A aplicação recusa essa alteração com **409 `Sala possui reservas ativas`**, reutilizando uma mensagem existente, conforme decisão autorizada. O cliente aceita somente essa exceção específica; o YAML permanece intacto.
-
-## Windows institucional, sem administrador
+## Windows institucional e launchers da EP-2
 
 Copie **todo o projeto**, incluindo `lib/`, para uma pasta em que seu usuário possa escrever. Disponibilize um **JDK 17+** no PATH da sessão. Em uma VM com MySQL/MariaDB já ativo e banco previamente preparado, abra um terminal comum, entre na pasta do projeto e execute:
 
@@ -59,13 +53,19 @@ Se o preparo falhar:
 
 O preparo retorna código diferente de zero se faltar algo. Ele não executa `CREATE USER`, `GRANT`, DDL ou limpeza de dados. A criação inicial do admin permanece no Java, ao iniciar o servidor. Repetir o preparo não apaga nem reseta dados. Para apresentar: [roteiro de testes manuais EP-2](docs/TESTES_MANUAIS_EP2.md).
 
-## Preparação inicial do banco (responsável com permissão)
+## Preparação do MySQL/MariaDB
 
 Esta seção é para quem prepara a infraestrutura uma única vez, com uma conta MySQL já autorizada. **Não é uma exigência de privilégios administrativos do Windows para executar a aplicação.** Na VM com banco/tabelas e conta já disponíveis, basta a seção anterior.
 
-1. Confirme que há um MySQL/MariaDB disponível no host/porta. Se ele já responder, reutilize-o. A aplicação não depende de Apache ou phpMyAdmin.
+1. No XAMPP Control Panel, clique em **Start** na linha **MySQL** e confira o host e a porta. Se a VM já tiver uma instância ativa, use o host e a porta configurados. Em Linux, o mesmo schema funciona com um serviço MySQL/MariaDB local.
 2. Execute **sql/schema.sql** com uma conta MySQL que já tenha permissão para essa preparação. No Bash, a partir da raiz: `mysql -u CONTA_DE_PREPARACAO -p < sql/schema.sql`. No Windows, `C:\xampp\mysql\bin\mysql.exe` pode ser usado, caso exista; o caminho do projeto continua relativo à sua própria raiz.
-3. Crie uma conta para a aplicação, por exemplo no banco local do XAMPP:
+   Para reaproveitar um banco da EP-2, aplique a migração idempotente com a conta de preparação. A migração acrescenta o índice da lista de sessões e preserva as linhas existentes.
+
+   ```bash
+   mysql -u CONTA_DE_PREPARACAO -p ep1_reserva_salas < sql/migrations/003-ep3.sql
+   ```
+
+3. Se ainda não houver conta para a aplicação, crie-a com as permissões de leitura e escrita. Exemplo para o banco local do XAMPP:
 
 ```sql
 CREATE USER 'ep1'@'localhost' IDENTIFIED BY 'ESCOLHA_UMA_SENHA_LOCAL';
@@ -111,22 +111,28 @@ Para conferir também schema/permissões, sem modificar registros: `java -cp "bu
 
 ## Iniciar servidor e cliente
 
-Em dois terminais na raiz:
+Com a configuração local de banco pronta, execute na raiz do projeto:
 
 ```bash
-./servidor.sh 5000 config/mysql.properties
-./cliente.sh 127.0.0.1 5000
+./build.sh --classes-only
+./servidor.sh --gui 5000 config/mysql.properties
 ```
 
-No Windows, prefira `servidor-ep2.cmd 26000` e `cliente-ep2.cmd 127.0.0.1 26000`. Os scripts `.ps1` anteriores continuam disponíveis; para executá-los sob bloqueio de scripts locais use `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\servidor.ps1 5000 config/mysql.properties` e o equivalente para `cliente.ps1`.
+Clique em **Iniciar** no servidor. Abra dois terminais independentes e rode `./cliente.sh 127.0.0.1 5000` em cada um. Em outro computador, use o IP da máquina servidora no lugar de `127.0.0.1`. O cliente precisa de JDK e `lib/`. O endereço e a porta também são editáveis na interface até conectar ou iniciar uma sessão.
 
-Para o cliente de console: `./cliente.sh --console 127.0.0.1 5000`. Ele preserva as opções da EP-1 e acrescenta os menus Salas, Administração e Reservas.
+No PowerShell, execute em três terminais:
 
-### NetBeans / Ant
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\servidor.ps1 --gui 26000 config/mysql.properties
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\cliente.ps1 127.0.0.1 26000
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\cliente.ps1 127.0.0.1 26000
+```
 
-Abra a pasta que contém `build.xml` e `nbproject/` como projeto existente. Configure JDK 17+ e pressione **F6**: `Aplicacao` inicia o servidor local e a GUI usando MySQL. Não execute outro servidor na mesma porta. Ao fechar a janela, o servidor integrado encerra; o banco permanece ativo.
+Use `./servidor.sh 5000 config/mysql.properties` para o servidor TCP em terminal e `./cliente.sh --console 127.0.0.1 5000` para o cliente em terminal. Os launchers legados continuam disponíveis.
 
-O menu do projeto contém executar somente servidor, somente cliente e testar conexão MySQL. Fora da IDE: `ant run`, `ant run-server`, `ant run-client`, `ant jar`. Exemplo de configuração alternativa: `ant -Dport=5001 -Dmysql.config=config/outro.properties run`.
+### NetBeans e Ant
+
+Abra a pasta com `build.xml` e `nbproject/` como projeto existente, com JDK 17 ou superior. Use **Executar servidor GUI** no menu de contexto ou `ant -Dport=5000 run-server-gui`. Para duas janelas de cliente independentes, execute `ant -Dport=5000 run-client` duas vezes. O F6 e `ant run` mantêm a execução integrada com servidor local e uma janela de cliente. `ant run-server` abre o servidor em terminal e `ant jar` empacota o projeto.
 
 ### Administrador inicial
 
@@ -137,7 +143,7 @@ Quando nenhum administrador existir, o servidor cria, de forma transacional e id
 - Senha: **admin**.
 - Perfil: `admin`.
 
-A senha recebe PBKDF2 e salt individual. Cadastro público sempre cria `user`. O último administrador não pode ser excluído nem rebaixado. Uma conta legada comum que já ocupe o nome/e-mail do admin inicial provoca erro de inicialização para revisão manual, preservando os dados.
+A senha recebe PBKDF2 e salt individual. Cadastro público sempre cria `user`. O último administrador não pode ser excluído nem rebaixado. Se uma conta comum legada já ocupar o nome ou e-mail do admin inicial, o servidor registra um aviso e inicia com as contas existentes. O responsável pelo banco pode revisar o conflito.
 
 ## Operações e interface
 
@@ -148,11 +154,13 @@ A senha recebe PBKDF2 e salt individual. Cadastro público sempre cria `user`. O
 | Salas | `create_room`, `list_rooms`, `read_room`, `update_room`, `delete_room` |
 | Disponibilidade e reservas | `check_availability`, `create_reservation`, `list_reservations`, `read_reservation`, `update_reservation`, `delete_reservation` |
 
-Na GUI, use **Minha conta**, **Usuários — ADM**, **Salas e agenda** e **Reservas**. Os resultados são exibidos em tabelas e os pedidos/respostas completos aparecem no terminal. O formulário de sala oferece uma grade de dias e aulas UTFPR. No console, informe códigos separados por vírgula, como `2M1,2M2,3T1`.
+Na GUI, use **Minha conta**, **Usuários — ADM**, **Salas e agenda** e **Reservas**. Os resultados aparecem em tabelas. Os painéis Swing separam pedidos, respostas e eventos, com senha e token ocultos. O console legado mantém seu formato de diagnóstico. O formulário de sala oferece uma grade de dias e aulas UTFPR. No console, informe códigos separados por vírgula, como `2M1,2M2,3T1`.
 
 Os horários seguem exatamente o contrato: `2M1` significa segunda-feira, manhã, aula 1 (07:30–08:20). São aceitos dias 2 a 7, M1–M6, T1–T6 e N1–N5. A reserva deve começar e terminar nos limites das aulas. Domingo e horários fora dos slots não ficam disponíveis. `read_room` com data mostra a agenda, o responsável e os identificadores permitidos para o solicitante.
 
-`room_status=inactive` bloqueia novas reservas, preservando as existentes. `available` é calculado por sala, data e período. `slots` ausente ou vazio na atualização mantém a grade; uma lista preenchida a substitui. `resources` representa sempre a lista completa, portanto vazio remove os recursos. Campos escalares vazios em atualização mantêm o valor anterior.
+`room_status=inactive` bloqueia novas reservas, preservando as existentes. `available` é calculado por sala, data e período. `slots` ausente ou vazio na atualização mantém a grade; uma lista preenchida a substitui. `resources` ausente ou `[]` mantém a lista. Use `["0"]` no protocolo ou digite `0` no formulário para remover todos os recursos. Campos escalares vazios em atualização mantêm o valor anterior.
+
+Na aba **Reservas**, consulte por ID ou liste as próprias reservas. Atualize horário, tópico ou participantes pelo formulário. Encurte o intervalo para liberar parte do horário ou use **Cancelar reserva e liberar sala** para liberar a faixa inteira. A regra 9.10 orienta cancelar e criar outra reserva para trocar sala ou data.
 
 As permissões são verificadas no servidor. A whitelist de admin é reconstruída dentro de cada transação a partir dos tokens válidos e dos perfis atuais. Promoção/rebaixamento vale sem novo login; para atualizar a aba visível do cliente após mudança de perfil, consulte novamente Minha conta. Logout, expiração e exclusão removem o poder administrativo. O token continua associado ao UUID ao renomear um usuário.
 
@@ -181,9 +189,9 @@ O e-mail continua `TEXT`, sem limite artificial de 255 caracteres e sem hash adi
 
 ## Transporte e erros
 
-JSON estrito UTF-8, uma linha terminada por LF, até 8192 bytes incluindo LF. Uma resposta por requisição, na ordem e na mesma conexão. Campos escalares são strings; arrays seguem o contrato. Token: 64 hexadecimais, validade de 30 minutos sem uso. A conexão TCP fecha após 300 segundos de inatividade sem invalidar o token.
+JSON estrito UTF-8, uma linha terminada por LF. Uma resposta por requisição, na ordem e na mesma conexão, inclusive após erros. O limite de 8192 bytes só se aplica às requisições. Campos escalares são strings; arrays seguem o contrato. Token: 64 hexadecimais, validade de 30 minutos sem uso. A conexão TCP fecha após 300 segundos de inatividade sem invalidar o token.
 
-O cliente reconecta e reenvia uma vez em falhas de transporte. Respostas completas inválidas não provocam reenvio. Sem identificador de requisição no protocolo, uma resposta perdida pode deixar o resultado incerto, por exemplo um login repetido recebe 409. Listagens que não cabem em 8192 bytes recebem 500; o protocolo não define paginação e a aplicação não trunca resultados. Erros enviados ao cliente não incluem SQL nem stack trace.
+O cliente reconecta e reenvia uma vez em falhas de transporte. Respostas completas inválidas não provocam reenvio. Sem identificador de requisição no protocolo, uma resposta perdida pode deixar o resultado incerto, por exemplo um login repetido recebe 409. O cliente lê respostas completas até LF. A interface do servidor atualiza a lista de sessões pelo banco a cada segundo enquanto está ativa. Erros enviados ao cliente não incluem SQL nem stack trace.
 
 ## Testes
 
@@ -205,37 +213,14 @@ GRANT SELECT, INSERT, UPDATE, DELETE
 
 Configure `config/mysql-test.properties` conforme o exemplo correspondente. As baterias MySQL recusam outro nome de banco, usam lock para impedir execuções simultâneas e limpam os dados de testes ao terminar. Elas não devem apontar para o banco da aplicação. Os testes legados de arquivo usam exclusivamente o caminho protegido `build/ep1-teste.json`.
 
-Execute **em sequência**, em uma sessão com ambiente gráfico:
+Com ambiente gráfico, execute a bateria completa e o testador oficial na mesma sequência:
 
 ```bash
-./testar.sh
-# ou somente EP-2 e GUI com MySQL:
-ant test-ep2
+./testar.sh --oficial config/mysql-test.properties
 ```
 
-No PowerShell: `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\testar.ps1`. No NetBeans: **Test Project**. Para configuração alternativa, `./testar.sh config/outro-teste.properties` ou `ant -Dmysql.test.config=config/outro-teste.properties test`.
+Use `./testar.sh --sem-gui config/mysql-test.properties` para as baterias de terminal e banco. Use `./testar.sh --sem-banco --sem-gui` para executar em ambiente sem MySQL e sem tela. O testador oficial requer Node.js 18+, Python 3 e internet para a primeira execução.
 
-O testador oficial do commit fixado pode ser baixado e executado contra um processo Java temporário no banco de testes:
+No PowerShell, use `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\testar.ps1`. No NetBeans, use **Test Project**. Os alvos Ant incluem `ant test`, `ant test-ep3` e `ant test-ep3-db`. Passe `-Dmysql.test.config=config/outro-teste.properties` para indicar a configuração isolada.
 
-```bash
-python3 tools/testar-protocolo.py
-```
-
-Esse comando adicional requer Node.js 18+, Python 3 e internet na primeira execução. O servidor temporário é encerrado ao final. Ele não requer npm install. Faça logout do admin de testes antes de rodá-lo caso tenha feito login manualmente.
-
-Resultados e limitações verificados estão em [docs/RELATORIO_EP2.md](docs/RELATORIO_EP2.md). `build/` contém logs, capturas JSON e screenshots gerados e permanece fora do Git. O relatório do arquivo é histórico de regressão; MySQL é a persistência principal desta entrega.
-
-## Demonstração ao professor
-
-1. Na VM com banco já preparado, execute `preparar-ep2.cmd` usando a configuração local. Se faltar schema/permissão, solicite a preparação inicial separada; o launcher não faz provisionamento.
-2. Execute `servidor-ep2.cmd 26000` e `cliente-ep2.cmd 127.0.0.1 26000` em terminais separados.
-3. Entre com `admin@admin.com` / `admin` e liste os usuários.
-4. Cadastre um usuário comum em outro cliente; atualize seu nome pelo ADM e confirme que o token continua válido. Teste promoção e rebaixamento.
-5. Cadastre uma sala com capacidade 6 e marque `2M1`, `2M2` e `2M3` na grade.
-6. Liste a sala, consulte sua agenda para uma segunda-feira futura e faça uma reserva 07:30–08:20 pelo cliente comum.
-7. Consulte a mesma agenda pelo ADM e por outro usuário: ambos veem quem reservou, mas o identificador da reserva é restrito ao dono/ADM.
-8. Atualize capacidade/localização/situação e demonstre que `inactive` bloqueia novas reservas.
-9. Tente excluir a sala com reserva futura e observe 409. Exclua o usuário comum pelo ADM, confirme a remoção da reserva e então exclua a sala.
-10. Mostre os JSONs nos terminais. Reinicie o servidor com o mesmo banco e confira a persistência. Faça logout dos clientes ao terminar.
-
-O [roteiro manual completo](docs/TESTES_MANUAIS_EP2.md) detalha as pré-condições, formulários, JSONs e resultados dos 24 cenários, incluindo validações de espaços, slots, conflitos, visibilidade, persistência e logout.
+Os comandos detalhados, resultados e evidências estão em [EP3-TESTES.md](docs/EP3-TESTES.md). A ordem para apresentar com dois clientes e os horários de demonstração estão em [EP3-ROTEIRO-AVALIACAO.md](docs/EP3-ROTEIRO-AVALIACAO.md).

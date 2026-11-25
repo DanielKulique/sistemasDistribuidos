@@ -11,7 +11,7 @@ import java.util.HashSet;
 final class Contrato {
     static final JsonObject DOCUMENTO;
     static {
-        var recurso = Contrato.class.getResourceAsStream("/contrato-2.8.0.json");
+        var recurso = Contrato.class.getResourceAsStream("/contrato-2.9.2.json");
         if (recurso == null) throw new IllegalStateException("Recurso do protocolo ausente no classpath");
         try (var leitor = new InputStreamReader(recurso, StandardCharsets.UTF_8)) {
             DOCUMENTO = Protocolo.GSON.fromJson(leitor, JsonObject.class);
@@ -25,8 +25,26 @@ final class Contrato {
     }
 
     static boolean mensagem(String nome, JsonObject valor) {
-        JsonObject esquema = DOCUMENTO.getAsJsonObject("messages").getAsJsonObject(nome);
+        JsonObject esquema = esquema(nome);
         return esquema != null && validar(valor, esquema);
+    }
+
+    static JsonObject esquema(String nome) {
+        return DOCUMENTO.getAsJsonObject("messages").getAsJsonObject(nome);
+    }
+
+    /** As regras anotadas com x-message são aplicadas depois das demais regras de formato. */
+    static boolean formatoRequisicao(String nome, JsonObject valor) {
+        JsonObject esquema = esquema(nome);
+        JsonArray regras = esquema.getAsJsonArray("allOf");
+        if (regras == null) return validar(valor, esquema);
+        esquema = esquema.deepCopy();
+        regras = esquema.getAsJsonArray("allOf");
+        for (int i = regras.size() - 1; i >= 0; i--) {
+            var proibicao = regras.get(i).getAsJsonObject().getAsJsonObject("not");
+            if (proibicao != null && proibicao.has("x-message")) regras.remove(i);
+        }
+        return validar(valor, esquema);
     }
 
     static boolean campo(String nome, JsonElement valor) {
@@ -65,6 +83,10 @@ final class Contrato {
         }
         if (s.has("pattern") && (!valor.isJsonPrimitive() || !valor.getAsJsonPrimitive().isString()
                 || !valor.getAsString().matches(s.get("pattern").getAsString()))) return false;
+        if (s.has("maxLength") && valor.isJsonPrimitive() && valor.getAsJsonPrimitive().isString()) {
+            String texto = valor.getAsString();
+            if (texto.codePointCount(0, texto.length()) > s.get("maxLength").getAsInt()) return false;
+        }
         if (valor.isJsonObject()) {
             JsonObject objeto = valor.getAsJsonObject();
             if (s.has("required")) for (JsonElement campo : s.getAsJsonArray("required"))

@@ -3,7 +3,7 @@
   <type>org.netbeans.modules.ant.freeform</type>
   <configuration>
     <general-data xmlns="http://www.netbeans.org/ns/freeform-project/1">
-      <name>EP2 - Reserva de salas</name>
+      <name>EP3 - Reserva de salas</name>
       <folders>
         <source-folder><label>Fontes Java</label><type>java</type><location>src/main/java</location></source-folder>
         <source-folder><label>Testes Java</label><type>java</type><location>src/test/java</location></source-folder>
@@ -27,7 +27,8 @@
         </items>
         <context-menu>
           <ide-action name="run"/><ide-action name="build"/><ide-action name="test"/><ide-action name="clean"/>
-          <action><label>Executar somente servidor</label><target>run-server</target></action>
+          <action><label>Executar servidor GUI</label><target>run-server-gui</target></action>
+          <action><label>Executar servidor no terminal</label><target>run-server</target></action>
           <action><label>Executar somente cliente GUI</label><target>run-client</target></action>
           <action><label>Testar conexao MySQL</label><target>test-mysql</target></action>
         </context-menu>

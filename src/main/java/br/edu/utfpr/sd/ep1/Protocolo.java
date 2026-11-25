@@ -20,7 +20,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
 import java.util.Set;
 
-/** JSON estrito em UTF-8, delimitado por LF. O limite inclui o LF. */
+/** JSON estrito em UTF-8, delimitado por LF. O limite de requisição inclui o LF. */
 public final class Protocolo {
     public static final int LIMITE_BYTES = 8192;
     public static final Gson GSON = new GsonBuilder().setStrictness(Strictness.STRICT).create();
@@ -38,6 +38,14 @@ public final class Protocolo {
 
     /** Descarta o restante de uma linha grande até LF, sem crescer o buffer. */
     public static Linha ler(InputStream entrada) throws IOException {
+        return lerLinha(entrada, LIMITE_BYTES);
+    }
+
+    static Linha lerResposta(InputStream entrada) throws IOException {
+        return lerLinha(entrada, 0);
+    }
+
+    private static Linha lerLinha(InputStream entrada, int limite) throws IOException {
         ByteArrayOutputStream buffer = new ByteArrayOutputStream();
         boolean excedida = false;
         boolean recebeu = false;
@@ -49,7 +57,7 @@ public final class Protocolo {
                 throw new EOFException("Conexao encerrada antes do LF");
             }
             recebeu = true;
-            if (!excedida && ++tamanho > LIMITE_BYTES) excedida = true;
+            if (limite > 0 && !excedida && ++tamanho > limite) excedida = true;
             if (valor == '\n') return new Linha(buffer.toByteArray(), excedida);
             if (!excedida) buffer.write(valor);
         }
@@ -102,9 +110,13 @@ public final class Protocolo {
     }
 
     public static byte[] codificar(JsonObject objeto) throws IOException {
-        byte[] bytes = (GSON.toJson(objeto) + "\n").getBytes(StandardCharsets.UTF_8);
+        byte[] bytes = codificarLinha(objeto);
         if (bytes.length > LIMITE_BYTES) throw new IOException("Mensagem excede o tamanho maximo");
         return bytes;
+    }
+
+    static byte[] codificarLinha(JsonObject objeto) {
+        return (GSON.toJson(objeto) + "\n").getBytes(StandardCharsets.UTF_8);
     }
 
     /** Retorna null para campo ausente, null, numero, booleano, array ou objeto. */

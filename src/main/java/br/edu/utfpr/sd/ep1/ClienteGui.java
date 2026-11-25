@@ -33,6 +33,10 @@ public final class ClienteGui extends JFrame {
     private final JTextArea cadastro = new JTextArea(6, 35);
     private final JLabel status = new JLabel("Informe o servidor e faça login ou cadastre uma conta.");
     private final JLabel sessao = new JLabel("Sem sessão");
+    private final JLabel estadoConexao = new JLabel("Desconectado");
+    private final PainelMensagens mensagens = new PainelMensagens(false);
+    private final JButton conectar;
+    private final JButton desconectar;
     private final CardLayout cards = new CardLayout();
     private final JPanel paginas = new JPanel(cards);
     private final transient List<JComponent> controles = new ArrayList<>();
@@ -40,6 +44,7 @@ public final class ClienteGui extends JFrame {
     private String destino;
     private String token;
     private boolean ocupado;
+    private boolean conectado;
     private String perfil = "user";
     private final JTabbedPane abas = new JTabbedPane();
     private PainelOperacoes usuarios;
@@ -47,7 +52,7 @@ public final class ClienteGui extends JFrame {
     private PainelOperacoes reservas;
 
     public ClienteGui(String[] args) {
-        super("Reserva de salas · EP-2");
+        super("Reserva de salas · Cliente EP-3");
         abas.setName("abas");
         if (args.length == 2) {
             host.setText(args[0]);
@@ -62,12 +67,18 @@ public final class ClienteGui extends JFrame {
         topo.add(titulo, BorderLayout.NORTH);
         JPanel conexao = new JPanel(new BorderLayout(12, 0));
         conexao.setBorder(BorderFactory.createTitledBorder("Servidor TCP"));
+        estadoConexao.setName("estadoConexao");
+        conectar = botao("Conectar", "conectar", () -> rede(null, false, false));
+        desconectar = botao("Desconectar", "desconectar", () -> rede(null, true, false));
+        JPanel botoesConexao = new JPanel(new FlowLayout(FlowLayout.LEFT));
+        for (JComponent item : List.of(conectar, desconectar, estadoConexao, sessao)) botoesConexao.add(item);
         conexao.add(formulario("Endereço", host, "Porta", porta), BorderLayout.CENTER);
-        conexao.add(sessao, BorderLayout.EAST);
+        conexao.add(botoesConexao, BorderLayout.SOUTH);
         topo.add(conexao, BorderLayout.CENTER);
         raiz.add(topo, BorderLayout.NORTH);
 
         JPanel acesso = new JPanel(new BorderLayout(8, 16));
+        acesso.setName("acesso");
         acesso.add(new JLabel("Use e-mail e senha para entrar. Para cadastrar, preencha também o usuário."), BorderLayout.NORTH);
         JPanel formularioAcesso = new JPanel(new BorderLayout(8, 12));
         formularioAcesso.add(formulario("E-mail", email, "Usuário (cadastro)", nome, "Senha", senha), BorderLayout.NORTH);
@@ -119,15 +130,15 @@ public final class ClienteGui extends JFrame {
         usuarios = new PainelOperacoes("usuarios", req -> enviar(req, false));
         salas = new PainelOperacoes("salas", req -> enviar(req, false));
         reservas = new PainelOperacoes("reservas", req -> enviar(req, false));
-        controles.addAll(usuarios.controles()); controles.addAll(salas.controles()); controles.addAll(reservas.controles());
         abas.addTab("Minha conta", conta); abas.addTab("Usuários — ADM", usuarios);
         abas.addTab("Salas e agenda", salas); abas.addTab("Reservas", reservas);
         paginas.add(abas, "conta");
-        raiz.add(paginas, BorderLayout.CENTER);
+        JSplitPane paineis = new JSplitPane(JSplitPane.VERTICAL_SPLIT, paginas, mensagens);
+        paineis.setResizeWeight(0.8);
+        raiz.add(paineis, BorderLayout.CENTER);
         status.setName("status");
         JPanel rodape = new JPanel(new BorderLayout(8, 8));
         rodape.add(status, BorderLayout.CENTER);
-        rodape.add(new JLabel("As mensagens JSON enviadas e recebidas aparecem no terminal."), BorderLayout.SOUTH);
         raiz.add(rodape, BorderLayout.SOUTH);
         setContentPane(raiz);
         controles.addAll(List.of(email, nome, senha, novoNome, novaSenha, senhaExclusao));
@@ -209,8 +220,12 @@ public final class ClienteGui extends JFrame {
     }
 
     private void enviar(JsonObject req, boolean fechar) {
+        rede(req, false, fechar);
+    }
+
+    private void rede(JsonObject req, boolean desconectar, boolean fechar) {
         if (ocupado) return;
-        if (token != null) req.addProperty("token", token);
+        if (req != null && token != null) req.addProperty("token", token);
         final String endereco = host.getText().trim();
         final int numero;
         try {
@@ -218,15 +233,24 @@ public final class ClienteGui extends JFrame {
             numero = EntradaConsole.validarPorta(porta.getText().trim());
         } catch (IllegalArgumentException e) { status.setText(e.getMessage()); return; }
         ocupado = true;
-        status.setText("Aguardando resposta do servidor…");
+        status.setText(req != null ? "Aguardando resposta do servidor…"
+                : desconectar ? "Desconectando…" : "Conectando…");
         atualizarControles();
         new SwingWorker<JsonObject, Void>() {
             @Override protected JsonObject doInBackground() throws IOException {
+                if (desconectar) {
+                    if (cliente != null) cliente.close();
+                    return null;
+                }
                 String novoDestino = endereco + ":" + numero;
                 if (cliente == null || !novoDestino.equals(destino)) {
                     if (cliente != null) cliente.close();
-                    cliente = new ClienteTcp(endereco, numero, System.out);
+                    cliente = new ClienteTcp(endereco, numero, ClienteGui.this::registrar, 10_000);
                     destino = novoDestino;
+                }
+                if (req == null) {
+                    cliente.conectar();
+                    return null;
                 }
                 return cliente.enviar(req);
             }
@@ -234,24 +258,31 @@ public final class ClienteGui extends JFrame {
                 boolean encerrar = false;
                 try {
                     JsonObject resposta = get();
-                    tratar(req, resposta);
+                    if (req != null) tratar(req, resposta);
+                    else status.setText(desconectar ? "Conexão encerrada." : "Conexão TCP estabelecida.");
                     encerrar = fechar && token == null;
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     status.setText("Operação interrompida.");
                 } catch (ExecutionException e) {
-                    status.setText("Falha de comunicação. Confira o terminal e tente novamente.");
-                    System.out.println("[GUI] Falha: " + e.getCause().getMessage());
+                    status.setText("Falha de comunicação. Confira Eventos e erros.");
+                    registrar("[GUI] Falha: " + e.getCause().getMessage());
                     if (fechar && JOptionPane.showConfirmDialog(ClienteGui.this,
                             "Logout sem confirmação. A sessão poderá ficar ativa até expirar. Fechar mesmo assim?",
                             "Falha ao sair", JOptionPane.YES_NO_OPTION) == JOptionPane.YES_OPTION) encerrar = true;
                 } finally {
                     ocupado = false;
+                    conectado = cliente != null && cliente.conectado();
                     atualizarControles();
                 }
                 if (encerrar) encerrar();
             }
         }.execute();
+    }
+
+    private void registrar(String linha) {
+        mensagens.registrar(linha);
+        System.out.println(linha);
     }
 
     private void tratar(JsonObject req, JsonObject res) {
@@ -269,6 +300,7 @@ public final class ClienteGui extends JFrame {
             novoNome.setText("");
             novaSenha.setText("");
             senhaExclusao.setText("");
+            usuarios.limpar(); salas.limpar(); reservas.limpar();
         }
         if (op.equals("read_user") && codigo.equals("200")) {
             cadastro.setText("Usuário: " + Protocolo.string(res, "user") + "\nE-mail: " + Protocolo.string(res, "email")
@@ -284,16 +316,25 @@ public final class ClienteGui extends JFrame {
 
     private void atualizarControles() {
         for (JComponent controle : controles) controle.setEnabled(!ocupado);
-        host.setEnabled(!ocupado && token == null);
-        porta.setEnabled(!ocupado && token == null);
+        conectar.setEnabled(!ocupado && !conectado);
+        desconectar.setEnabled(!ocupado && conectado);
+        host.setEnabled(!ocupado && !conectado && token == null);
+        porta.setEnabled(!ocupado && !conectado && token == null);
+        estadoConexao.setText(conectado ? "Conectado" : "Desconectado");
         sessao.setText(token == null ? "Sem sessão" : "Sessão ativa — " + perfil);
-        if (usuarios != null) abas.setEnabledAt(1, "admin".equals(perfil));
+        boolean admin = "admin".equals(perfil);
+        if (!admin && abas.getSelectedIndex() == 1) abas.setSelectedIndex(0);
+        abas.setEnabledAt(1, admin);
+        for (PainelOperacoes painel : List.of(usuarios, salas, reservas)) painel.permissoes(admin, ocupado);
         cards.show(paginas, token == null ? "acesso" : "conta");
     }
 
     private void encerrar() {
-        try { if (cliente != null) cliente.close(); }
-        catch (IOException e) { System.out.println("[GUI] Falha ao fechar conexão: " + e.getMessage()); }
+        ClienteTcp anterior = cliente;
+        if (anterior != null) new Thread(() -> {
+            try { anterior.close(); }
+            catch (IOException e) { registrar("[GUI] Falha ao fechar conexão: " + e.getMessage()); }
+        }, "cliente-gui-encerrar").start();
         dispose();
     }
 

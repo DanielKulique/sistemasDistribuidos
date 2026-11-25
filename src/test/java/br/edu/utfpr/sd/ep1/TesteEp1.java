@@ -268,16 +268,16 @@ public final class TesteEp1 {
                 resposta(cliente.enviar(req("read_user", "token", token)), "read_user_response", "200");
                 resposta(cliente.enviar(req("logout", "token", token)), "logout_response", "200");
             }
-            // O contrato nao limita o comprimento do email. Uma leitura grande deve
-            // receber 500 dentro do limite, em vez de encerrar sem resposta.
-            JsonObject grande = req("register", "user", "gigante", "email", "", "password", "x");
             String dominio = "@email.com";
-            String email = "a".repeat(8191 - Protocolo.GSON.toJson(grande).length() - dominio.length()) + dominio;
-            grande.addProperty("email", email);
-            resposta(chamar(porta, Protocolo.GSON.toJson(grande)), "register_response", "201");
+            String email = "a".repeat(100 - dominio.length()) + dominio;
+            resposta(chamar(porta, Protocolo.GSON.toJson(req("register", "user", "gigante",
+                    "email", "a" + email, "password", "x"))), "register_response", "400");
+            resposta(chamar(porta, Protocolo.GSON.toJson(req("register", "user", "gigante",
+                    "email", email, "password", "x"))), "register_response", "201");
             JsonObject acesso = resposta(chamar(porta, Protocolo.GSON.toJson(req("login", "email", email, "password", "x"))), "login_response", "200");
             String grandeToken = Protocolo.string(acesso, "token");
-            resposta(chamar(porta, Protocolo.GSON.toJson(req("read_user", "token", grandeToken))), "read_user_response", "500");
+            JsonObject leitura = resposta(chamar(porta, Protocolo.GSON.toJson(req("read_user", "token", grandeToken))), "read_user_response", "200");
+            conferir(email.equals(Protocolo.string(leitura, "email")), "E-mail de 100 caracteres chega completo");
             resposta(chamar(porta, Protocolo.GSON.toJson(req("delete_user", "token", grandeToken, "password", "x"))), "delete_user_response", "200");
             console(porta);
             System.out.println("OK: TCP, bytes, JSON estrito, duas instancias concorrentes, reconexao e cliente de console.");

@@ -1,6 +1,6 @@
 # Interoperabilidade TCP/JSON
 
-O contrato oficial continua em [asyncapi.yaml](asyncapi.yaml), sem alterações.
+A aplicação usa a versão 2.9.2 do [AsyncAPI oficial](asyncapi.yaml).
 
 ```text
 Formato oficial: TCP → JSON → UTF-8 → 1 objeto JSON por linha → saída LF
@@ -11,7 +11,7 @@ Saída do cliente e do servidor: sempre UTF-8 + LF
 ## Recepção e limite
 
 O servidor lê até LF e conta todos os bytes antes de aplicar compatibilidade.
-O limite continua **8192 bytes incluindo LF**; em CRLF, o CR também conta.
+O limite de requisição é **8192 bytes incluindo LF**. Em CRLF, o CR também conta. Respostas são lidas até LF e podem exceder 8192 bytes.
 Após validar o tamanho e decodificar UTF-8 estritamente, remove somente **um CR
 terminal**, antes de chamar o parser JSON. O cliente continua usando o formato
 canônico; essa tolerância foi adicionada somente à recepção do servidor.
@@ -31,8 +31,7 @@ TCP bytes → framing/limite → UTF-8 estrito → remover um CR terminal
 Não há trim de e-mail, senha ou horário, conversão automática de maiúsculas,
 remoção de acentos ou correção de JSON. Por exemplo, `"password":"senha123 "`,
 `"email":" admin@admin.com"` e `"end_time":"08:20 "` continuam inválidos.
-O schema permite acentos em `resources`, mas não em `topic`, nomes de usuário
-ou nomes de sala. Compatibilidade não altera essas regras.
+Na versão 2.9.2, `resources`, `topic`, nomes de usuário e nomes de sala seguem as expressões regulares do contrato e rejeitam acentos.
 
 ## Charset e clientes Windows
 
@@ -80,11 +79,11 @@ e `[protocolo] [linha acima de 8192 bytes; prefixo Base64]`. A mensagem de CRLF
 indica apenas o reconhecimento do terminador; o JSON e o contrato ainda podem
 ser rejeitados. Os logs completos de requisição/resposta e as representações
 Base64 preexistentes foram preservados. Os novos diagnósticos não incluem
-valores de campos nem detalhes de exceções.
+valores de campos nem detalhes de exceções. Os painéis gráficos mostram o tráfego com senha, hash, salt e token ocultos.
 
 `TesteComunicacao`, já integrado a `./testar.sh`, `testar.ps1` e `ant test`,
 exercita sockets reais, LF/CRLF, limite com CR e UTF-8 multibyte, erros e
-recuperação da conexão, mensagens sequenciais, dados acentuados em `resources`
+recuperação da conexão, mensagens sequenciais, rejeição de recursos com acentos
 e bytes canônicos de saída. Um cliente Java em outra JVM, iniciada com
 `-Dline.separator=\r\n`, chama `writer.println(json)` para reproduzir o Windows
 também no Linux. A bateria usa somente `build/ep1-teste.json`, protegido pelo

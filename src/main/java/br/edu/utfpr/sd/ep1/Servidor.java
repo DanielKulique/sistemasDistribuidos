@@ -9,14 +9,20 @@ public final class Servidor {
     private Servidor() { }
 
     public static void main(String[] args) {
+        boolean gui = args.length > 0 && "--gui".equals(args[0]);
+        if (gui) args = java.util.Arrays.copyOfRange(args, 1, args.length);
         if (args.length > 2) {
-            System.err.println("Uso: servidor.sh [porta] [config/mysql.properties]");
+            System.err.println("Uso: servidor.sh [--gui] [porta] [config/mysql.properties]");
             System.exit(1);
         }
         try {
             EntradaConsole console = new EntradaConsole();
-            int porta = args.length > 0 ? EntradaConsole.validarPorta(args[0]) : console.porta("Porta do servidor: ");
+            int porta = args.length > 0 ? EntradaConsole.validarPorta(args[0]) : gui ? 5000 : console.porta("Porta do servidor: ");
             Path arquivo = Path.of(args.length > 1 ? args[1] : "config/mysql.properties");
+            if (gui) {
+                ServidorGui.abrir(porta, arquivo);
+                return;
+            }
             UsuarioService usuarios = new UsuarioService(new RepositorioMySql(ConfiguracaoMySql.carregar(arquivo)), Clock.systemUTC());
             try (ServidorTcp servidor = new ServidorTcp(porta, usuarios, System.out)) {
                 registrarEncerramento(servidor);

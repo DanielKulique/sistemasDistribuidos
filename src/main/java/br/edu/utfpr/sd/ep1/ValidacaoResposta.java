@@ -3,17 +3,13 @@ package br.edu.utfpr.sd.ep1;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
-/** Respostas verificadas contra os schemas derivados do AsyncAPI oficial 2.8.0. */
+/** Respostas verificadas contra os schemas derivados do AsyncAPI oficial. */
 final class ValidacaoResposta {
     private ValidacaoResposta() { }
 
     static void conferir(JsonObject req, JsonObject res) throws ErroProtocoloException {
         if (contemSegredo(res)) throw new ErroProtocoloException("Servidor devolveu senha na resposta");
         String operacao = Protocolo.string(req, "op"), op = Protocolo.string(res, "op");
-        // Excecao acordada: regra de capacidade exige 409, mas o YAML 2.8 nao define sua mensagem.
-        if ("update_room".equals(operacao) && "update_room_response".equals(op)
-                && "409".equals(Protocolo.string(res, "status"))
-                && "Sala possui reservas ativas".equals(Protocolo.string(res, "message"))) return;
         if ("error".equals(op)) {
             if (!Contrato.mensagem("error", res)) throw new ErroProtocoloException("Resposta error fora do contrato");
             return;
