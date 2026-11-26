@@ -6,7 +6,11 @@ import java.awt.Container;
 import java.awt.Window;
 import java.awt.event.WindowEvent;
 import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
 import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Map;
@@ -23,6 +27,8 @@ public final class TesteGuiEp3 {
     private final SuporteEp3 teste = new SuporteEp3();
     private final Relogio clock = new Relogio("2026-11-23T10:00:00Z");
     private final SuporteMySqlTeste banco;
+    private final ByteArrayOutputStream saidaServidor = new ByteArrayOutputStream();
+    private final ByteArrayOutputStream errosServidor = new ByteArrayOutputStream();
 
     private TesteGuiEp3(SuporteMySqlTeste banco) { this.banco = banco; }
 
@@ -31,6 +37,7 @@ public final class TesteGuiEp3 {
             banco.limpar();
             try {
                 var ep3 = new TesteGuiEp3(banco);
+                ep3.filtrarAgendaDeHoje();
                 ep3.executar();
                 System.out.println("GUI EP-3 MySQL/MariaDB: " + ep3.teste.verificacoes() + " verificacoes aprovadas.");
             } finally { banco.limpar(); }
@@ -40,11 +47,7 @@ public final class TesteGuiEp3 {
     private void executar() throws Exception {
         int porta;
         try (ServerSocket socket = new ServerSocket(0)) { porta = socket.getLocalPort(); }
-        ServidorGui servidor = edt(() -> {
-            ServidorGui tela = new ServidorGui(5000, banco.arquivo, clock);
-            tela.setVisible(true);
-            return tela;
-        });
+        ServidorGui servidor = abrirServidor();
         ClienteGui a = abrirCliente(porta);
         ClienteGui b = abrirCliente(porta);
         try {
@@ -56,6 +59,7 @@ public final class TesteGuiEp3 {
             preencher(servidor, "portaServidor", Integer.toString(porta));
             clicar(servidor, "iniciarServidor");
             aguardarTexto(servidor, "estadoServidor", "Servidor ativo");
+            enviarJsonInvalido(porta);
             clicar(a, "conectar");
             aguardarTexto(a, "estadoConexao", "Conectado");
             entrar(a, "admin@admin.com", "admin");
@@ -80,8 +84,12 @@ public final class TesteGuiEp3 {
             formulario(a, "create_room", Map.of("name", "Sala GUI EP3", "capacity", "8",
                     "location", "Bloco A", "2M1", "true", "2M2", "true"), "201");
             String sala = banco.repositorio.carregar().salas.get(0).id;
+            formulario(a, "create_room", Map.of("name", "Destino GUI EP3", "capacity", "8",
+                    "location", "Bloco B", "2M1", "true", "2M2", "true", "3M1", "true", "3M2", "true"), "201");
+            String destino = banco.repositorio.carregar().salas.get(1).id;
             String data = "2026-11-23";
             abas(b, 2);
+            formulario(b, "list_rooms", Map.of(), "200");
             formulario(b, "read_room", Map.of("room_id", sala, "date", data), "200");
             teste.conferir(linhas(b, "salasTabela") == 2 && tabelaContem(b, "salasTabela", "livre"), "Agenda da sala exibe horários livres");
             formulario(b, "check_availability", Map.of("room_id", sala, "date", data, "start_time", "07:30", "end_time", "08:20"), "200");
@@ -90,6 +98,12 @@ public final class TesteGuiEp3 {
             abas(b, 3);
             formulario(b, "create_reservation", Map.of("room_id", sala, "date", data, "start_time", "07:30",
                     "end_time", "09:10", "topic", "Projeto GUI", "participants", "4"), "201");
+            formulario(b, "create_reservation", Map.of("room_id", sala, "date", data, "start_time", "07:30",
+                    "end_time", "09:10", "topic", "Conflito GUI", "participants", "4"), "409");
+            teste.conferir(texto(b, "reservasDetalhes").contains("alternativas")
+                    && tabelaContem(b, "salasTabela", "Destino GUI EP3")
+                    && tabelaContem(b, "salasTabela", "true"),
+                    "GUI carrega uma sala alternativa disponível depois do conflito");
             String id = banco.repositorio.carregar().reservas.get(0).id;
             formulario(b, "read_reservation", Map.of("reservation_id", id), "200");
             teste.conferir(tabelaContem(b, "reservasTabela", "Projeto GUI"), "Consulta por ID preenche tabela");
@@ -98,6 +112,15 @@ public final class TesteGuiEp3 {
             captura(b, "build/gui-ep3-cliente.png");
             formulario(b, "update_reservation", Map.of("reservation_id", id, "topic", "Novo topico",
                     "participants", "3", "end_time", "08:20"), "200");
+            formulario(b, "update_reservation", Map.of("reservation_id", id, "room_id", destino,
+                    "date", "2026-11-24"), "200");
+            var movida = banco.repositorio.carregar().reservas.get(0);
+            teste.conferir(id.equals(movida.id) && destino.equals(movida.salaId) && "2026-11-24".equals(movida.data),
+                    "GUI troca sala e data no mesmo ID");
+            formulario(b, "update_reservation", Map.of("reservation_id", id, "room_id", "9999999999"), "404");
+            teste.conferir(texto(b, "status").contains("Sala nao encontrada") && linhas(b, "salasTabela") == 2,
+                    "GUI mostra o novo 404 e recarrega a lista de salas");
+            formulario(b, "update_reservation", Map.of("reservation_id", id, "room_id", sala, "date", data), "200");
 
             abas(b, 2);
             formulario(b, "check_availability", Map.of("room_id", sala, "date", data, "start_time", "08:20", "end_time", "09:10"), "200");
@@ -131,13 +154,82 @@ public final class TesteGuiEp3 {
             });
             aguardar(() -> edt(() -> !servidor.isDisplayable()), "encerramento da janela servidor");
         }
+        conferirDuplaSaida(servidor);
+    }
+
+    private void filtrarAgendaDeHoje() throws Exception {
+        edt(() -> {
+            var relogio = java.time.Clock.fixed(java.time.Instant.parse("2026-11-23T11:00:00Z"), java.time.ZoneOffset.UTC);
+            var painel = new PainelOperacoes("salas", req -> { }, relogio);
+            var req = req("read_room", null, "room_id", "1", "date", "2026-11-23");
+            var res = Protocolo.interpretar("""
+                {"op":"read_room_response","status":"200","message":"Consulta realizada com sucesso","date":"2026-11-23",
+                 "agenda":[{"slot":"2M1","start_time":"07:30","end_time":"08:20","slot_status":"livre"},
+                           {"slot":"2M2","start_time":"08:20","end_time":"09:10","slot_status":"livre"}]}
+                """.replace("\n", ""));
+            painel.mostrar(req, res);
+            var tabela = (JTable) item(painel, "salasTabela");
+            teste.conferir(tabela.getRowCount() == 1 && "2M2".equals(tabela.getValueAt(0, 0))
+                    && res.getAsJsonArray("agenda").size() == 2, "GUI oculta a aula já iniciada e preserva a agenda bruta");
+            return null;
+        });
+    }
+
+    private ServidorGui abrirServidor() throws Exception {
+        return edt(() -> {
+            var saidaAnterior = System.out;
+            var errosAnteriores = System.err;
+            try {
+                System.setOut(new PrintStream(saidaServidor, true, StandardCharsets.UTF_8));
+                System.setErr(new PrintStream(errosServidor, true, StandardCharsets.UTF_8));
+                var tela = new ServidorGui(5000, banco.arquivo, clock);
+                tela.setVisible(true);
+                return tela;
+            } finally {
+                System.setOut(saidaAnterior);
+                System.setErr(errosAnteriores);
+            }
+        });
+    }
+
+    private void enviarJsonInvalido(int porta) throws Exception {
+        try (var socket = new Socket("127.0.0.1", porta)) {
+            socket.setSoTimeout(5000);
+            socket.getOutputStream().write("{\"password\":\"segredo-json-invalido\"\n".getBytes(StandardCharsets.UTF_8));
+            var resposta = Protocolo.interpretar(Protocolo.lerResposta(socket.getInputStream()).texto());
+            teste.conferir("400".equals(Protocolo.string(resposta, "status")), "JSON malformado recebe erro de protocolo");
+        }
+    }
+
+    private void conferirDuplaSaida(ServidorGui servidor) throws Exception {
+        aguardar(() -> edt(() -> {
+            var gui = ((JTextComponent) item(servidor, "mensagensPedidos")).getText()
+                    + ((JTextComponent) item(servidor, "mensagensRespostas")).getText()
+                    + ((JTextComponent) item(servidor, "mensagensEventos")).getText();
+            var terminal = saidaServidor.toString(StandardCharsets.UTF_8) + errosServidor.toString(StandardCharsets.UTF_8);
+            return gui.lines().sorted().toList().equals(terminal.lines().sorted().toList());
+        }), "GUI e terminal recebem as mesmas linhas, incluindo timestamps e origens");
+        String saida = saidaServidor.toString(StandardCharsets.UTF_8);
+        String erros = errosServidor.toString(StandardCharsets.UTF_8);
+        teste.conferir(saida.lines().filter(linha -> linha.contains("Servidor TCP na porta")).count() == 2
+                && saida.lines().filter(linha -> linha.endsWith("Servidor parado")).count() == 2
+                && saida.contains("conectado em cliente-") && saida.contains("] desconectado"),
+                "Inícios, paradas e eventos de conexão registrados no stdout");
+        teste.conferir(saida.contains(" C -> S {") && saida.contains(" S -> C {")
+                && erros.contains("Porta deve") && erros.contains(" C -> S [protocolo] JSON invalido"),
+                "Tráfego registrado nos dois sentidos, erros enviados ao stderr");
+        teste.conferir(saida.contains("\"password\":\"***\"") && saida.contains("\"token\":\"***\"")
+                && !saida.replace("\"password\":\"***\"", "").contains("\"password\":")
+                && !saida.replace("\"token\":\"***\"", "").contains("\"token\":")
+                && !(saida + erros).contains(SENHA) && !erros.contains("segredo-json-invalido"),
+                "Terminal mascara credenciais e omite o JSON malformado como a GUI");
     }
 
     private void responsividade(ClienteGui b) throws Exception {
         abas(b, 0);
         try (var conexao = banco.config.abrir()) {
             conexao.setAutoCommit(false);
-            try (var stmt = conexao.prepareStatement("SELECT id FROM controle_transacoes WHERE id=1 FOR UPDATE");
+            try (var stmt = conexao.prepareStatement("SELECT id FROM controle_contas WHERE id=1 FOR UPDATE");
                     var linhas = stmt.executeQuery()) {
                 teste.conferir(linhas.next(), "Lock de banco força a rede a aguardar");
                 CountDownLatch interfaceRespondeu = new CountDownLatch(1);
@@ -146,6 +238,7 @@ public final class TesteGuiEp3 {
                     SwingUtilities.invokeLater(interfaceRespondeu::countDown);
                 });
                 teste.conferir(interfaceRespondeu.await(2, TimeUnit.SECONDS), "EDT continua ativa enquanto a requisição espera o banco");
+                teste.conferir(texto(b, "status").startsWith("Aguardando"), "Consulta aguarda o lock de contas");
             } finally { conexao.rollback(); }
         }
         aguardarTexto(b, "status", "200");

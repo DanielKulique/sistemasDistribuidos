@@ -26,6 +26,7 @@ final class ServidorGui extends JFrame {
         @Override public boolean isCellEditable(int linha, int coluna) { return false; }
     };
     private final PainelMensagens mensagens = new PainelMensagens(true);
+    private final transient LogServidor log = new LogServidor(System.out, System.err, mensagens::registrar);
     private final Timer atualizacao = new Timer(1000, e -> atualizarSessoes());
     private final transient Path arquivo;
     private final transient Clock clock;
@@ -87,15 +88,19 @@ final class ServidorGui extends JFrame {
     private void iniciar() {
         final int numero;
         try { numero = EntradaConsole.validarPorta(porta.getText().trim()); }
-        catch (IllegalArgumentException e) { estado.setText(e.getMessage()); return; }
+        catch (IllegalArgumentException e) {
+            estado.setText(e.getMessage());
+            log.erro(estado.getText());
+            return;
+        }
         ocupado = true;
         controles();
         estado.setText("Iniciando…");
         new SwingWorker<Execucao, Void>() {
             @Override protected Execucao doInBackground() throws IOException {
                 var repositorio = new RepositorioMySql(ConfiguracaoMySql.carregar(arquivo));
-                var usuarios = new UsuarioService(repositorio, clock, mensagens::registrar);
-                return new Execucao(new ServidorTcp(numero, usuarios, mensagens::registrar, ServidorTcp.TIMEOUT_INATIVIDADE_MS), usuarios);
+                var usuarios = new UsuarioService(repositorio, clock, log::erro);
+                return new Execucao(new ServidorTcp(numero, usuarios, log, ServidorTcp.TIMEOUT_INATIVIDADE_MS), usuarios);
             }
 
             @Override protected void done() {
@@ -124,9 +129,11 @@ final class ServidorGui extends JFrame {
     private void atender(Execucao ativa) {
         try { ativa.tcp.executar(); }
         catch (IOException e) {
+            String falha = "Falha no servidor TCP — " + e.getMessage();
+            log.erro(falha);
             SwingUtilities.invokeLater(() -> {
                 if (execucao == ativa) {
-                    registrarFalha("Falha no servidor TCP", e);
+                    estado.setText(falha);
                     parar();
                 }
             });
@@ -153,7 +160,6 @@ final class ServidorGui extends JFrame {
                 try {
                     get();
                     estado.setText("Servidor parado");
-                    mensagens.registrar("Servidor parado");
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     registrarFalha("Encerramento interrompido", e);
@@ -186,10 +192,11 @@ final class ServidorGui extends JFrame {
                     estadoSessoes.setText(ativos.size() + " sessão(ões) ativa(s)");
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
+                    log.erro("Consulta de sessões interrompida");
                     falhaSessoes();
                 } catch (ExecutionException e) {
                     if (!estadoSessoes.getText().equals("Consulta de sessões indisponível"))
-                        mensagens.registrar("Falha ao consultar sessões: " + e.getCause().getMessage());
+                        log.erro("Falha ao consultar sessões: " + e.getCause().getMessage());
                     falhaSessoes();
                 }
             }
@@ -203,7 +210,7 @@ final class ServidorGui extends JFrame {
 
     private void registrarFalha(String titulo, Throwable falha) {
         estado.setText(titulo + " — " + falha.getMessage());
-        mensagens.registrar(estado.getText());
+        log.erro(estado.getText());
     }
 
     private void controles() {

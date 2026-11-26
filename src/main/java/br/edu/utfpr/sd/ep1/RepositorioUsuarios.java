@@ -11,6 +11,10 @@ public interface RepositorioUsuarios {
     Banco carregar() throws IOException;
     JsonObject transacionar(Function<Banco, JsonObject> operacao) throws IOException;
 
+    default JsonObject transacionar(JsonObject pedido, Function<Banco, JsonObject> operacao) throws IOException {
+        return transacionar(operacao);
+    }
+
     default List<UsuarioService.UsuarioLogado> usuariosLogados(long limite) throws IOException {
         Banco banco = carregar();
         return banco.usuarios.stream().filter(u -> banco.sessoes.stream()

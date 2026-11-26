@@ -58,7 +58,7 @@ public final class UsuarioService {
         JsonObject invalida = validar(req, op);
         if (invalida != null) return invalida;
 
-        return repositorio.transacionar(novo -> {
+        return repositorio.transacionar(req, novo -> {
             if (op.equals("create_reservation") && inicioNoPassado(req))
                 return resposta(op, "400", Contrato.erroFormato(op));
             return switch (op) {
@@ -77,8 +77,9 @@ public final class UsuarioService {
         String data = campos.has("date") ? Protocolo.string(req, "date") : null;
         String inicio = campos.has("start_time") ? Protocolo.string(req, "start_time") : null;
         String fim = campos.has("end_time") ? Protocolo.string(req, "end_time") : null;
-        if ((data != null && !SalaService.dataValida(data))
-                || (data != null && inicio != null && !SalaService.periodoValido(inicio, fim))
+        if ((data != null && !data.isEmpty() && !SalaService.dataValida(data))
+                || (!op.equals("update_reservation") && data != null && inicio != null
+                    && !SalaService.periodoValido(inicio, fim))
                 || (op.equals("create_reservation") && inicioNoPassado(req)))
             return resposta(op, "400", Contrato.erroFormato(op));
         if (!Contrato.mensagem(op, req))

@@ -73,6 +73,13 @@ final class SuporteEp3 {
                 "topic", assunto, "participants", participantes);
     }
 
+    static JsonObject mover(String token, String id, String sala, String data) {
+        JsonObject req = atualizar(token, id, "", "", "", "");
+        if (sala != null) req.addProperty("room_id", sala);
+        if (data != null) req.addProperty("date", data);
+        return req;
+    }
+
     static ClienteTcp cliente(int porta) { return new ClienteTcp("127.0.0.1", porta, SILENCIO, 5000); }
 
     static final class Relogio extends Clock {
@@ -136,6 +143,7 @@ final class SuporteEp3 {
         }
 
         ClienteTcp cliente() { return SuporteEp3.cliente(porta); }
+        int porta() { return porta; }
 
         @Override public void close() throws IOException {
             processo.destroy();

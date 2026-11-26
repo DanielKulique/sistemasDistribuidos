@@ -1,30 +1,27 @@
 package br.edu.utfpr.sd.ep1;
 
-import com.google.gson.JsonArray;
-import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
+import br.edu.utfpr.sd.ep1.LogMensagens.Tipo;
 import java.awt.BorderLayout;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Set;
-import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicBoolean;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTabbedPane;
 import javax.swing.JTextArea;
-import javax.swing.Timer;
+import javax.swing.SwingUtilities;
 import javax.swing.text.BadLocationException;
 
 /** A fila recebe logs das threads de rede; apenas a EDT escreve nos painéis. */
 final class PainelMensagens extends JPanel {
     private static final long serialVersionUID = 1L;
     private static final int LIMITE_HISTORICO = 160_000;
-    private static final Set<String> SEGREDOS = Set.of("password", "token", "senhaHash", "senhaSalt", "senha_hash", "senha_salt");
-    private final transient ArrayBlockingQueue<String> pendentes = new ArrayBlockingQueue<>(512);
+    private final transient ConcurrentLinkedQueue<Entrada> pendentes = new ConcurrentLinkedQueue<>();
+    private final transient AtomicBoolean atualizacaoAgendada = new AtomicBoolean();
     private final JTextArea pedidos = area("mensagensPedidos");
     private final JTextArea respostas = area("mensagensRespostas");
     private final JTextArea eventos = area("mensagensEventos");
-    private final Timer timer = new Timer(150, e -> atualizar());
+
+    private record Entrada(Tipo tipo, String linha) { }
 
     PainelMensagens(boolean servidor) {
         super(new BorderLayout());
@@ -36,20 +33,22 @@ final class PainelMensagens extends JPanel {
     }
 
     void registrar(String linha) {
-        if (!pendentes.offer(linha)) {
-            pendentes.poll();
-            pendentes.offer(linha);
-        }
+        int pedido = linha.indexOf("C -> S ");
+        int resposta = linha.indexOf("S -> C ");
+        if (pedido >= 0 && (resposta < 0 || pedido < resposta))
+            registrar(Tipo.PEDIDO, mensagem(linha, pedido));
+        else if (resposta >= 0)
+            registrar(Tipo.RESPOSTA, mensagem(linha, resposta));
+        else registrar(Tipo.EVENTO, linha);
     }
 
-    @Override public void addNotify() {
-        super.addNotify();
-        timer.start();
+    void registrar(Tipo tipo, String linha) {
+        pendentes.add(new Entrada(tipo, linha));
+        agendarAtualizacao();
     }
 
-    @Override public void removeNotify() {
-        timer.stop();
-        super.removeNotify();
+    private void agendarAtualizacao() {
+        if (atualizacaoAgendada.compareAndSet(false, true)) SwingUtilities.invokeLater(this::atualizar);
     }
 
     private static JTextArea area(String id) {
@@ -61,14 +60,20 @@ final class PainelMensagens extends JPanel {
     }
 
     private void atualizar() {
-        List<String> lote = new ArrayList<>();
-        pendentes.drainTo(lote, 32);
-        for (String linha : lote) {
-            int pedido = linha.indexOf("C -> S ");
-            int resposta = linha.indexOf("S -> C ");
-            if (pedido >= 0) acrescentar(pedidos, mensagem(linha, pedido));
-            else if (resposta >= 0) acrescentar(respostas, mensagem(linha, resposta));
-            else acrescentar(eventos, linha);
+        // Limita o trabalho por passagem para que tráfego intenso não monopolize a EDT.
+        try {
+            Entrada entrada;
+            for (int i = 0; i < 64 && (entrada = pendentes.poll()) != null; i++) {
+                JTextArea area = switch (entrada.tipo()) {
+                    case PEDIDO -> pedidos;
+                    case RESPOSTA -> respostas;
+                    case EVENTO -> eventos;
+                };
+                acrescentar(area, entrada.linha());
+            }
+        } finally {
+            atualizacaoAgendada.set(false);
+            if (!pendentes.isEmpty()) agendarAtualizacao();
         }
     }
 
@@ -79,9 +84,8 @@ final class PainelMensagens extends JPanel {
             return prefixo + "[mensagem extensa; veja a tabela de resultados]";
         String texto = linha.substring(inicio);
         try {
-            JsonObject json = Protocolo.interpretar(texto.endsWith("\r") ? texto.substring(0, texto.length() - 1) : texto);
-            ocultarSegredos(json);
-            return prefixo + Protocolo.GSON.toJson(json);
+            return prefixo + LogMensagens.formatar(
+                    Protocolo.interpretar(texto.endsWith("\r") ? texto.substring(0, texto.length() - 1) : texto));
         } catch (RuntimeException e) {
             if (texto.startsWith("[protocolo]")) {
                 int fechamento = texto.indexOf(']', "[protocolo] [".length());
@@ -91,22 +95,16 @@ final class PainelMensagens extends JPanel {
         }
     }
 
-    private static void ocultarSegredos(JsonElement elemento) {
-        if (elemento instanceof JsonObject objeto) {
-            for (String chave : objeto.keySet()) {
-                if (SEGREDOS.contains(chave)) objeto.addProperty(chave, "***");
-                else ocultarSegredos(objeto.get(chave));
-            }
-        } else if (elemento instanceof JsonArray array) {
-            array.forEach(PainelMensagens::ocultarSegredos);
-        }
-    }
-
     private static void acrescentar(JTextArea area, String linha) {
+        int inicio = area.getDocument().getLength();
         area.append(linha + "\n");
         try {
             int excesso = area.getDocument().getLength() - LIMITE_HISTORICO;
-            if (excesso > 0) area.getDocument().remove(0, area.getLineEndOffset(area.getLineOfOffset(excesso)));
+            // Preserva a entrada mais recente inteira, mesmo quando ela excede o limite.
+            if (excesso > 0) {
+                int remover = area.getLineEndOffset(area.getLineOfOffset(excesso - 1));
+                area.getDocument().remove(0, Math.min(inicio, remover));
+            }
             area.setCaretPosition(area.getDocument().getLength());
         } catch (BadLocationException e) {
             throw new IllegalStateException(e);

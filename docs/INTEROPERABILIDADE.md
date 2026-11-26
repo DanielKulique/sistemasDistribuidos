@@ -1,6 +1,6 @@
 # Interoperabilidade TCP/JSON
 
-A aplicação usa a versão 2.9.2 do [AsyncAPI oficial](asyncapi.yaml).
+A aplicação usa a versão 2.10.0 do [AsyncAPI oficial](asyncapi.yaml).
 
 ```text
 Formato oficial: TCP → JSON → UTF-8 → 1 objeto JSON por linha → saída LF
@@ -31,7 +31,7 @@ TCP bytes → framing/limite → UTF-8 estrito → remover um CR terminal
 Não há trim de e-mail, senha ou horário, conversão automática de maiúsculas,
 remoção de acentos ou correção de JSON. Por exemplo, `"password":"senha123 "`,
 `"email":" admin@admin.com"` e `"end_time":"08:20 "` continuam inválidos.
-Na versão 2.9.2, `resources`, `topic`, nomes de usuário e nomes de sala seguem as expressões regulares do contrato e rejeitam acentos.
+Na versão 2.10.0, `resources`, `topic`, nomes de usuário e nomes de sala seguem as expressões regulares do contrato e rejeitam acentos.
 
 ## Charset e clientes Windows
 
@@ -73,13 +73,10 @@ como faz `Protocolo.Linha.texto()`.
 
 ## Diagnóstico e testes
 
-Os logs incluem a origem e distinguem `[compat] framing CRLF aceito`,
-`[protocolo] JSON invalido ou CR/LF inesperado`, `[protocolo] [UTF-8 invalido; Base64]`
-e `[protocolo] [linha acima de 8192 bytes; prefixo Base64]`. A mensagem de CRLF
-indica apenas o reconhecimento do terminador; o JSON e o contrato ainda podem
-ser rejeitados. Os logs completos de requisição/resposta e as representações
-Base64 preexistentes foram preservados. Os novos diagnósticos não incluem
-valores de campos nem detalhes de exceções. Os painéis gráficos mostram o tráfego com senha, hash, salt e token ocultos.
+Os logs do servidor incluem origem e horário e distinguem CRLF reconhecido, JSON inválido,
+UTF-8 inválido e linhas acima de 8192 bytes. GUI e terminal do servidor recebem as mesmas linhas.
+Para mensagens válidas, os campos sensíveis ficam ocultos nesses destinos. Para linhas inválidas,
+o servidor registra o diagnóstico e omite o conteúdo. A aceitação de CRLF preserva a validação do JSON e do contrato.
 
 `TesteComunicacao`, já integrado a `./testar.sh`, `testar.ps1` e `ant test`,
 exercita sockets reais, LF/CRLF, limite com CR e UTF-8 multibyte, erros e

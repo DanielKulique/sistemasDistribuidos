@@ -4,7 +4,7 @@ CREATE DATABASE IF NOT EXISTS ep1_reserva_salas
 
 USE ep1_reserva_salas;
 
--- Todas as instancias JDBC bloqueiam esta linha antes de ler e alterar o estado.
+-- Sequencias: a linha e bloqueada no fim da transacao que cria sala ou reserva.
 CREATE TABLE IF NOT EXISTS controle_transacoes (
     id TINYINT UNSIGNED NOT NULL PRIMARY KEY,
     proxima_sala BIGINT UNSIGNED NOT NULL DEFAULT 1,
@@ -12,6 +12,12 @@ CREATE TABLE IF NOT EXISTS controle_transacoes (
     CONSTRAINT ck_controle_unico CHECK (id = 1)
 ) ENGINE=InnoDB;
 INSERT IGNORE INTO controle_transacoes (id) VALUES (1);
+
+CREATE TABLE IF NOT EXISTS controle_contas (
+    id TINYINT UNSIGNED NOT NULL PRIMARY KEY,
+    CONSTRAINT ck_controle_contas_unico CHECK (id = 1)
+) ENGINE=InnoDB;
+INSERT IGNORE INTO controle_contas (id) VALUES (1);
 
 CREATE TABLE IF NOT EXISTS usuarios (
     id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,

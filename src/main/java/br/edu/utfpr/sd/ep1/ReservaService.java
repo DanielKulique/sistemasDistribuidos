@@ -13,7 +13,7 @@ final class ReservaService {
 
     JsonObject executar(Banco b, JsonObject req, Banco.Usuario autor, boolean admin) {
         String op = Protocolo.string(req, "op");
-        String data = op.equals("create_reservation") || op.equals("list_reservations") ? Protocolo.string(req, "date") : null;
+        String data = Protocolo.string(req, "date");
         if (op.equals("list_reservations")) {
             boolean todas = "all".equals(Protocolo.string(req, "scope"));
             if (todas && !admin) return resposta(op, "403", "Permissao insuficiente");
@@ -25,6 +25,7 @@ final class ReservaService {
             res.addProperty("count", Integer.toString(lista.size())); res.add("reservations", lista); return res;
         }
         Banco.Reserva r;
+        Banco.Sala sala = null;
         boolean criar = op.equals("create_reservation");
         LocalDateTime agora = LocalDateTime.ofInstant(clock.instant(), SalaService.FUSO);
         if (criar) {
@@ -34,6 +35,10 @@ final class ReservaService {
             long id = Long.parseLong(Protocolo.string(req, "reservation_id"));
             r = b.reservas.stream().filter(v -> Long.parseLong(v.id) == id).findFirst().orElse(null);
             if (r == null) return resposta(op, "404", "Reserva nao encontrada");
+            if (op.equals("update_reservation")) {
+                sala = SalaService.encontrar(b, valor(req, "room_id", r.salaId));
+                if (sala == null) return resposta(op, "404", "Sala nao encontrada");
+            }
             if (!r.usuarioId.equals(autor.id) && (!admin || op.equals("update_reservation")))
                 return resposta(op, "403", "Permissao insuficiente");
             if (op.equals("read_reservation")) {
@@ -48,25 +53,32 @@ final class ReservaService {
         }
         String inicio = valor(req, "start_time", r.inicio), fim = valor(req, "end_time", r.fim);
         String participantes = valor(req, "participants", criar ? null : Integer.toString(r.participantes));
-        Banco.Sala sala = SalaService.encontrar(b, r.salaId);
+        if (criar) sala = SalaService.encontrar(b, r.salaId);
         if (sala == null) return resposta(op, "404", "Sala nao encontrada");
+        data = valor(req, "date", r.data);
         int quantidade = Integer.parseInt(participantes);
         boolean novoInicio = !Protocolo.string(req, "start_time").isEmpty();
+        boolean novoFim = !Protocolo.string(req, "end_time").isEmpty();
+        boolean mudouSalaOuData = !criar && (!sala.id.equals(r.salaId) || !data.equals(r.data));
+        // Uma edicao de metadados ou reducao pode manter o inicio de uma reserva em andamento.
+        boolean reagendar = criar || novoInicio || mudouSalaOuData || (novoFim && fim.compareTo(r.fim) > 0);
         if (quantidade > sala.capacidade || !SalaService.periodoValido(inicio, fim)
-                || (!criar && novoInicio && LocalDateTime.parse(r.data + "T" + inicio).isBefore(agora)))
+                || !LocalDateTime.parse(data + "T" + fim).isAfter(agora)
+                || (reagendar && LocalDateTime.parse(data + "T" + inicio).isBefore(agora)))
             return resposta(op, "400", "Dados da reserva em formato invalido");
-        if (novoInicio || !Protocolo.string(req, "end_time").isEmpty()) {
+        if (novoInicio || novoFim || mudouSalaOuData) {
             if (!sala.status.equals("active")) return resposta(op, "409", "Sala indisponivel para reserva");
-            if (!SalaService.funcionamento(sala, r.data, inicio, fim))
+            if (!SalaService.funcionamento(sala, data, inicio, fim))
                 return resposta(op, "409", "Horario fora do funcionamento da sala");
-            if (SalaService.conflito(b, sala.id, r.data, inicio, fim, criar ? "" : r.id))
+            if (SalaService.conflito(b, sala.id, data, inicio, fim, criar ? "" : r.id, agora))
                 return resposta(op, "409", "Sala ja reservada no periodo solicitado");
         }
         if (criar) {
             if (b.proximaReservaId > 9999999999L) throw new IllegalStateException("IDs esgotados");
-            r.id = Long.toString(b.proximaReservaId++); r.salaId = sala.id;
+            r.id = Long.toString(b.proximaReservaId++);
             r.createdAt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").format(agora);
         }
+        r.salaId = sala.id; r.data = data;
         r.inicio = inicio; r.fim = fim; r.participantes = quantidade;
         r.assunto = valor(req, "topic", r.assunto);
         if (criar) b.reservas.add(r);
@@ -77,7 +89,7 @@ final class ReservaService {
 
     private static String valor(JsonObject req, String chave, String anterior) {
         String valor = Protocolo.string(req, chave);
-        return valor.isEmpty() ? anterior : valor;
+        return valor == null || valor.isEmpty() ? anterior : valor;
     }
 
     private static JsonObject resposta(String op, String status, String mensagem) {

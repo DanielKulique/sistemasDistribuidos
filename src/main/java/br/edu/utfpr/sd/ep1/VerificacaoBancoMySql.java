@@ -10,6 +10,7 @@ final class VerificacaoBancoMySql {
     private record Tabela(String nome, String colunas) { }
     private static final List<Tabela> TABELAS = List.of(
             new Tabela("controle_transacoes", "id,proxima_sala,proxima_reserva"),
+            new Tabela("controle_contas", "id"),
             new Tabela("usuarios", "id,nome,email,senha_hash,senha_salt,perfil,criado_em"),
             new Tabela("sessoes", "token,usuario_id,ultimo_uso"),
             new Tabela("salas", "id,nome,capacidade,localizacao,situacao"),
@@ -44,6 +45,11 @@ final class VerificacaoBancoMySql {
                     if (!resultado.next() || resultado.getLong(1) < 1 || resultado.getLong(2) < 1)
                         falhas.add("controle_transacoes: linha id=1/sequencias ausentes ou invalidas; confira sql/schema.sql");
                 }
+                try (var comando = conexao.createStatement();
+                        var resultado = comando.executeQuery("SELECT id FROM controle_contas WHERE id=1")) {
+                    if (!resultado.next())
+                        falhas.add("controle_contas: aplique sql/migrations/004-protocolo-2.10.0.sql");
+                }
             }
         } finally {
             // Nenhum commit, inclusive no caminho de sucesso.
@@ -51,7 +57,7 @@ final class VerificacaoBancoMySql {
             conexao.setAutoCommit(autoCommit);
         }
         if (!falhas.isEmpty()) throw new FalhaPreparacao(String.join(System.lineSeparator(), falhas));
-        System.out.println("Tabelas EP-2: controle_transacoes, usuarios, sessoes, salas, sala_recursos, sala_slots, reservas.");
+        System.out.println("Tabelas: controle_transacoes, controle_contas, usuarios, sessoes, salas, sala_recursos, sala_slots, reservas.");
         System.out.println("Permissoes SELECT, INSERT, UPDATE, DELETE verificadas; zero registros alterados; rollback concluido.");
     }
 

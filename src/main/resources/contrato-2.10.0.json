@@ -1,6 +1,6 @@
 {
-  "version": "2.9.2",
-  "sha256": "47b39a9300cc9b4b0b16f2b6560635fe03f5e81fc45c9efd49647022fc2b0b20",
+  "version": "2.10.0",
+  "sha256": "5de82920dbc37da614698997ebfcf680de92212cb3987e0062b330826ee0960e",
   "schemas": {
     "op": {
       "type": "string",
@@ -2690,7 +2690,7 @@
     },
     "update_reservation": {
       "type": "object",
-      "description": "Campo \"\" = não alterar, mas pelo menos um precisa vir preenchido (regra 2.13). As chaves room_id e date são proibidas (400, regra 9.10).",
+      "description": "Campo \"\" = não alterar, mas pelo menos um precisa vir preenchido (regra 2.13). room_id e date são opcionais: ausentes ou \"\" = não alterar (v2.10, regra 9.10).",
       "required": [
         "op",
         "token",
@@ -2710,6 +2710,28 @@
         },
         "reservation_id": {
           "$ref": "#/components/schemas/reservation_id"
+        },
+        "room_id": {
+          "description": "(v2.10) Sala de destino, ou \"\" / ausente para manter. Trocar de sala revalida capacidade, funcionamento e conflito na sala nova (regra 9.10).",
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/room_id"
+            },
+            {
+              "$ref": "#/components/schemas/nao_alterar"
+            }
+          ]
+        },
+        "date": {
+          "description": "(v2.10) Novo dia, ou \"\" / ausente para manter (regra 9.10).",
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/date"
+            },
+            {
+              "$ref": "#/components/schemas/nao_alterar"
+            }
+          ]
         },
         "start_time": {
           "description": "Novo início, ou \"\" para manter.",
@@ -2759,23 +2781,7 @@
       "allOf": [
         {
           "not": {
-            "description": "A chave `date` não pode ser enviada: o dia da reserva não muda (regra 9.10).",
-            "required": [
-              "date"
-            ]
-          }
-        },
-        {
-          "not": {
-            "description": "A chave `room_id` não pode ser enviada: a sala da reserva não muda (regra 9.10).",
-            "required": [
-              "room_id"
-            ]
-          }
-        },
-        {
-          "not": {
-            "description": "`start_time`, `end_time`, `topic` e `participants` vazios: não há nada para atualizar (regra 2.13).",
+            "description": "`start_time`, `end_time`, `topic` e `participants` vazios, com `room_id` e `date` ausentes ou vazios: não há nada para atualizar (regra 2.13).",
             "x-message": "Nenhum dado para atualizar",
             "required": [
               "start_time",
@@ -2794,6 +2800,12 @@
                 "const": ""
               },
               "participants": {
+                "const": ""
+              },
+              "room_id": {
+                "const": ""
+              },
+              "date": {
                 "const": ""
               }
             }
@@ -2847,6 +2859,9 @@
         },
         {
           "$ref": "#/components/schemas/E404_reserva"
+        },
+        {
+          "$ref": "#/components/schemas/E404_sala"
         },
         {
           "$ref": "#/components/schemas/E409_periodo"

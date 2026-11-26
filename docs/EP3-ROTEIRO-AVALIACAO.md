@@ -2,7 +2,7 @@
 
 ## Preparação
 
-Use JDK 17 ou superior e um banco MySQL/MariaDB com o schema aplicado e o arquivo `config/mysql.properties` preenchido. No XAMPP, inicie o módulo **MySQL** no painel de controle. Para um banco da EP-2, aplique `sql/migrations/003-ep3.sql`. Os comandos de preparação e a configuração de acesso estão no [README](../README.md).
+Use JDK 17 ou superior e um banco MySQL/MariaDB com o schema aplicado e o arquivo `config/mysql.properties` preenchido. No XAMPP, inicie o módulo **MySQL** no painel de controle. Para um banco já existente, pare todas as instâncias e aplique `sql/migrations/003-ep3.sql` e `sql/migrations/004-protocolo-2.10.0.sql` conforme o README. Os comandos de preparação e a configuração de acesso estão no [README](../README.md).
 
 Abra um terminal para o servidor e outros dois para os clientes. No primeiro terminal, inicie a interface do servidor com o comando abaixo.
 
@@ -21,7 +21,7 @@ No Windows, use `servidor.ps1 --gui 26000 config/mysql.properties` e `cliente.ps
 ## Criar a sala e conectar os usuários
 
 1. No cliente A, clique em **Conectar** e entre como `admin@admin.com` com senha `admin` em um banco novo. Mostre a sessão na tabela da GUI do servidor.
-2. Em **Salas e agenda**, clique em **Cadastrar sala**. Use `Sala Demo EP3`, capacidade `8`, localização `Bloco A`, recurso `Quadro`, e marque segunda-feira nas aulas `2M1`, `2M2` e `2M3`. Anote o número devolvido.
+2. Em **Salas e agenda**, clique em **Cadastrar sala**. Use `Sala Demo EP3`, capacidade `8`, localização `Bloco A`, recurso `Quadro`, e marque segunda-feira nas aulas `2M1`, `2M2` e `2M3`. Anote o número devolvido. Crie uma segunda sala ativa com capacidade suficiente, com `2M1` e `3M1`. Anote o número dela também.
 3. Saia da sessão admin. Cadastre e entre com duas contas comuns nos clientes A e B, por exemplo `demoum` e `demodois`, com e-mails distintos e senha alfanumérica. Mostre os dois perfis `user` na tabela do servidor.
 4. Use a data da **próxima segunda-feira futura**. Em A, consulte a sala e agenda do dia pelo ID e data. Mostre os três horários livres.
 
@@ -30,8 +30,9 @@ No Windows, use `servidor.ps1 --gui 26000 config/mysql.properties` e `cliente.ps
 1. Em A, use **Reservar sala** com o ID, a data, 07:30–09:10, tópico `Projeto` e 4 participantes. A criação devolve 201 e o número da reserva.
 2. Use **Listar reservas** e **Consultar reserva** pelo número recebido. Em B, consulte a mesma sala com data e mostre os horários ocupados. Tente ler o ID da reserva de A e mostre 403.
 3. Em A, use **Atualizar reserva**. Informe o ID, novo fim 08:20, tópico `Revisao do projeto` e 3 participantes. Consulte a disponibilidade em B para 08:20–09:10 e mostre `true`.
-4. Em A, clique em **Cancelar reserva e liberar sala**, informe o ID e confirme. Em B, consulte novamente 07:30–08:20 e confirme que voltou a ficar livre.
-5. Nas duas interfaces, mostre as abas de mensagens enviadas e recebidas. No servidor, mostre a lista de usuários e os eventos. Para demonstrar sessão persistente, desconecte apenas o TCP em B, confira que a sessão permanece na lista, reconecte e consulte o cadastro. Depois, faça logout e confira a remoção da lista.
+4. Em A, liste as salas para carregar as opções do formulário. Atualize a mesma reserva escolhendo a segunda sala e a terça-feira seguinte. Confirme o mesmo ID com a nova sala e data e verifique em B que 07:30–08:20 foi liberado na origem.
+5. Em A, clique em **Cancelar reserva e liberar sala**, informe o ID e confirme. Em B, confirme que 07:30–08:20 ficou livre também no destino.
+6. Nas duas interfaces, mostre as abas de mensagens enviadas e recebidas. No servidor, mostre a lista de usuários e os eventos. Para demonstrar sessão persistente, desconecte apenas o TCP em B, confira que a sessão permanece na lista, reconecte e consulte o cadastro. Depois, faça logout e confira a remoção da lista.
 
 ## Disputar a mesma faixa
 
@@ -44,7 +45,7 @@ No Windows, use `servidor.ps1 --gui 26000 config/mysql.properties` e `cliente.ps
 ant -Dmysql.test.config=config/mysql-test.properties test-ep3-db
 ```
 
-Sem Ant, use `./testar.sh --sem-gui config/mysql-test.properties`. Os dois comandos executam 50 rodadas por cenário concorrente.
+Sem Ant, use `./testar.sh --sem-gui config/mysql-test.properties`. Os dois comandos executam 50 rodadas por cenário, incluindo trocas opostas, criação concorrente com transferência e atualização do mesmo ID em duas JVMs.
 
 ## Encerrar
 

@@ -13,7 +13,7 @@ import java.util.List;
 final class SalaService {
     private final Clock clock;
     static final ZoneId FUSO = ZoneId.of("America/Sao_Paulo");
-    private static final JsonObject GRADE = Contrato.DOCUMENTO.getAsJsonObject("schemas")
+    static final JsonObject GRADE = Contrato.DOCUMENTO.getAsJsonObject("schemas")
             .getAsJsonObject("slot").getAsJsonObject("x-horarios");
 
     SalaService(Clock clock) { this.clock = clock; }
@@ -60,14 +60,16 @@ final class SalaService {
         return ocupou;
     }
 
-    static boolean conflito(Banco b, String sala, String data, String inicio, String fim, String ignorar) {
+    static boolean conflito(Banco b, String sala, String data, String inicio, String fim, String ignorar,
+            LocalDateTime agora) {
         return b.reservas.stream().anyMatch(r -> r.salaId.equals(sala) && r.data.equals(data)
-                && !r.id.equals(ignorar) && sobrepoe(inicio, fim, r.inicio, r.fim));
+                && !r.id.equals(ignorar) && sobrepoe(inicio, fim, r.inicio, r.fim)
+                && LocalDateTime.parse(r.data + "T" + r.fim).isAfter(agora));
     }
 
-    static boolean disponivel(Banco b, Banco.Sala sala, String data, String inicio, String fim) {
+    private boolean disponivel(Banco b, Banco.Sala sala, String data, String inicio, String fim) {
         return sala.status.equals("active") && funcionamento(sala, data, inicio, fim)
-                && !conflito(b, sala.id, data, inicio, fim, "");
+                && !conflito(b, sala.id, data, inicio, fim, "", LocalDateTime.now(clock.withZone(FUSO)));
     }
 
     static JsonObject dados(Banco.Sala s) {

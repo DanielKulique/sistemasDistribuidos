@@ -58,15 +58,21 @@ public final class Cliente {
                                 req.addProperty("password", console.perguntar("Senha de confirmacao: "));
                                 break;
                             case "4": case "0": req = requisicao("logout"); break;
-                            case "5": req = operacao("salas"); if (req == null) continue; break;
-                            case "6": req = operacao("usuarios"); if (req == null) continue; break;
-                            case "7": req = operacao("reservas"); if (req == null) continue; break;
+                            case "5": req = operacao("salas", cliente); if (req == null) continue; break;
+                            case "6": req = operacao("usuarios", cliente); if (req == null) continue; break;
+                            case "7": req = operacao("reservas", cliente); if (req == null) continue; break;
                             default: System.out.println("Opcao invalida"); continue;
                         }
                     }
                     try {
                         JsonObject resposta = cliente.enviar(req);
                         tratar(req, resposta);
+                        JsonObject consulta = OperacoesCliente.consultaAposErro(req, resposta);
+                        if (consulta != null && token != null) {
+                            consulta.addProperty("token", token);
+                            System.out.println("Consultando a listagem atual...");
+                            tratar(consulta, cliente.enviar(consulta));
+                        }
                         if (opcao.equals("0") && token == null) return;
                     } catch (IOException e) {
                         System.out.println("Nao foi possivel concluir: " + e.getMessage());
@@ -112,7 +118,7 @@ public final class Cliente {
         return req;
     }
 
-    private JsonObject operacao(String grupo) throws IOException {
+    private JsonObject operacao(String grupo, ClienteTcp cliente) throws IOException {
         var operacoes = OperacoesCliente.grupo(grupo);
         for (int i = 0; i < operacoes.size(); i++) System.out.println((i + 1) + " - " + OperacoesCliente.TITULOS.get(operacoes.get(i)));
         int indice;
@@ -120,10 +126,27 @@ public final class Cliente {
         catch (NumberFormatException e) { System.out.println("Opcao invalida"); return null; }
         if (indice < 0 || indice >= operacoes.size()) return null;
         String op = operacoes.get(indice);
+        if (op.equals("update_reservation")) {
+            JsonObject consulta = requisicao("list_rooms");
+            try {
+                JsonObject resposta = cliente.enviar(consulta);
+                if ("200".equals(Protocolo.string(resposta, "status"))) {
+                    for (var item : resposta.getAsJsonArray("rooms")) {
+                        JsonObject sala = item.getAsJsonObject();
+                        System.out.println(Protocolo.string(sala, "room_id") + " — " + Protocolo.string(sala, "name"));
+                    }
+                } else {
+                    tratar(consulta, resposta);
+                    if (token == null) return null;
+                }
+            } catch (IOException e) {
+                System.out.println("Lista de salas indisponivel. Informe o ID se souber.");
+            }
+        }
         JsonObject req = requisicao(op);
         for (String campo : OperacoesCliente.campos(op)) {
             String ajuda = campo.equals("slots") ? " (codigos separados por virgula, ex.: 2M1,2M2)" : "";
-            if (!OperacoesCliente.obrigatorio(op, campo)) ajuda += " (Enter omite)";
+            if (!OperacoesCliente.obrigatorio(op, campo)) ajuda += op.equals("update_reservation") ? " (Enter mantem)" : " (Enter omite)";
             OperacoesCliente.preencher(req, campo, console.perguntar(OperacoesCliente.rotulo(campo) + ajuda + ": "));
         }
         if ((op.startsWith("delete_") || op.equals("admin_delete_user"))

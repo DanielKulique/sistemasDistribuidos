@@ -4,9 +4,9 @@ Projeto com JDK 17 ou superior, interfaces Swing independentes, TCP e MySQL/Mari
 
 ## Protocolo fixado
 
-A implementação segue o AsyncAPI oficial **2.9.2**, do commit `b769bf9f21960684ff059eb22554fc7cee222ac5`. O SHA-256 do YAML publicado é `47b39a9300cc9b4b0b16f2b6560635fe03f5e81fc45c9efd49647022fc2b0b20`. [Protocolo publicado](https://pedrosalvatori.github.io/protocolo-reserva-salas/), [fonte fixada](https://raw.githubusercontent.com/pedrosalvatori/protocolo-reserva-salas/b769bf9f21960684ff059eb22554fc7cee222ac5/asyncapi.yaml), [cópia local](docs/asyncapi.yaml).
+A implementação segue o AsyncAPI oficial **2.10.0**, do commit `e68752a97a1cf90060f3c13e275e8123f5f9a66b`. O SHA-256 do YAML publicado é `5de82920dbc37da614698997ebfcf680de92212cb3987e0062b330826ee0960e`. [Protocolo publicado](https://pedrosalvatori.github.io/protocolo-reserva-salas/), [fonte fixada](https://raw.githubusercontent.com/pedrosalvatori/protocolo-reserva-salas/e68752a97a1cf90060f3c13e275e8123f5f9a66b/asyncapi.yaml), [cópia local](docs/asyncapi.yaml).
 
-`src/main/resources/contrato-2.9.2.json` deriva desse YAML e acompanha a aplicação. Para regenerá-lo, execute `python3 tools/gerar-contrato.py` com PyYAML. Python e Node.js são opcionais para a aplicação. As diferenças da 2.8.0 estão no [relatório da EP-3](docs/EP3-RELATORIO.md).
+`src/main/resources/contrato-2.10.0.json` deriva desse YAML e acompanha a aplicação. Para regenerá-lo, execute `python3 tools/gerar-contrato.py` com PyYAML. Python e Node.js são opcionais para a aplicação. A evidência da revisão está no [relatório final de conformidade](docs/RELATORIO-CONFORMIDADE-PROTOCOLO-2.10.0-FINAL.md).
 
 ## Windows institucional e launchers da EP-2
 
@@ -37,7 +37,7 @@ Diagnóstico ampliado:
 preparar-ep2.cmd --diagnostico
 ```
 
-Mostra versão/caminho do Java, raiz do projeto, endereço/porta do banco, usuário, presença da configuração, driver e classes, processo da porta quando a consulta for permitida, versão real do banco e resultado JDBC. Não imprime a senha nem o conteúdo de `mysql.properties`. O teste opcional de infraestrutura verifica as sete tabelas, suas colunas, InnoDB, a linha de controle e `SELECT/INSERT/UPDATE/DELETE`. Os comandos DML possuem `WHERE 1=0`, afetam zero linhas e são finalizados com rollback; não cadastram usuários/salas/reservas nem reinicializam o admin. A conexão simples continua disponível sem essa opção.
+Mostra versão/caminho do Java, raiz do projeto, endereço/porta do banco, usuário, presença da configuração, driver e classes, processo da porta quando a consulta for permitida, versão real do banco e resultado JDBC. Não imprime a senha nem o conteúdo de `mysql.properties`. O teste opcional de infraestrutura verifica as oito tabelas, suas colunas, InnoDB, as linhas de controle e `SELECT/INSERT/UPDATE/DELETE`. Os comandos DML possuem `WHERE 1=0`, afetam zero linhas e são finalizados com rollback; não cadastram usuários/salas/reservas nem reinicializam o admin. A conexão simples continua disponível sem essa opção.
 
 Se o preparo falhar:
 
@@ -59,10 +59,11 @@ Esta seção é para quem prepara a infraestrutura uma única vez, com uma conta
 
 1. No XAMPP Control Panel, clique em **Start** na linha **MySQL** e confira o host e a porta. Se a VM já tiver uma instância ativa, use o host e a porta configurados. Em Linux, o mesmo schema funciona com um serviço MySQL/MariaDB local.
 2. Execute **sql/schema.sql** com uma conta MySQL que já tenha permissão para essa preparação. No Bash, a partir da raiz: `mysql -u CONTA_DE_PREPARACAO -p < sql/schema.sql`. No Windows, `C:\xampp\mysql\bin\mysql.exe` pode ser usado, caso exista; o caminho do projeto continua relativo à sua própria raiz.
-   Para reaproveitar um banco da EP-2, aplique a migração idempotente com a conta de preparação. A migração acrescenta o índice da lista de sessões e preserva as linhas existentes.
+   Para reaproveitar um banco existente, encerre todas as instâncias do servidor e aplique as migrações idempotentes com a conta de preparação. A 003 acrescenta o índice de sessões. A 004 habilita a trava de contas usada pelo protocolo 2.10.0. Ambas preservam os registros existentes.
 
    ```bash
    mysql -u CONTA_DE_PREPARACAO -p ep1_reserva_salas < sql/migrations/003-ep3.sql
+   mysql -u CONTA_DE_PREPARACAO -p ep1_reserva_salas < sql/migrations/004-protocolo-2.10.0.sql
    ```
 
 3. Se ainda não houver conta para a aplicação, crie-a com as permissões de leitura e escrita. Exemplo para o banco local do XAMPP:
@@ -160,7 +161,7 @@ Os horários seguem exatamente o contrato: `2M1` significa segunda-feira, manhã
 
 `room_status=inactive` bloqueia novas reservas, preservando as existentes. `available` é calculado por sala, data e período. `slots` ausente ou vazio na atualização mantém a grade; uma lista preenchida a substitui. `resources` ausente ou `[]` mantém a lista. Use `["0"]` no protocolo ou digite `0` no formulário para remover todos os recursos. Campos escalares vazios em atualização mantêm o valor anterior.
 
-Na aba **Reservas**, consulte por ID ou liste as próprias reservas. Atualize horário, tópico ou participantes pelo formulário. Encurte o intervalo para liberar parte do horário ou use **Cancelar reserva e liberar sala** para liberar a faixa inteira. A regra 9.10 orienta cancelar e criar outra reserva para trocar sala ou data.
+Na aba **Reservas**, consulte por ID ou liste as próprias reservas. Altere sala, data, horário, tópico ou participantes pelo formulário. A troca mantém o ID e libera a faixa anterior no mesmo commit. Para encurtar uma reserva em andamento, deixe o início vazio e escolha um fim futuro. Use **Cancelar reserva e liberar sala** para liberar a faixa inteira. A GUI esconde as aulas que já começaram ao mostrar as vagas de hoje.
 
 As permissões são verificadas no servidor. A whitelist de admin é reconstruída dentro de cada transação a partir dos tokens válidos e dos perfis atuais. Promoção/rebaixamento vale sem novo login; para atualizar a aba visível do cliente após mudança de perfil, consulte novamente Minha conta. Logout, expiração e exclusão removem o poder administrativo. O token continua associado ao UUID ao renomear um usuário.
 
@@ -173,7 +174,7 @@ Cliente Swing ou console → ClienteTcp → TCP/JSON → ServidorTcp
   → RepositorioUsuarios → RepositorioMySql → MySQL/InnoDB
 ```
 
-`Servidor` monta os componentes; `ServidorTcp` mantém uma thread por conexão. Todas as operações de negócio leem e alteram o estado dentro da mesma transação JDBC. Um `SELECT ... FOR UPDATE` na linha de `controle_transacoes` coordena inclusive instâncias diferentes do servidor. É um bloqueio global simples: protege login, administração e reservas conflitantes, mas serializa o acesso e não foi projetado para grande volume. O repositório persiste apenas as diferenças, confirma com commit e executa rollback em falhas.
+`Servidor` monta os componentes e `ServidorTcp` mantém uma thread por conexão. No InnoDB, as mutações de agenda obtêm lock da sala envolvida. Uma transferência bloqueia origem e destino por ID numérico crescente. O repositório lê o estado após os locks, grava apenas os registros alterados e aplica commit ou rollback. A trava de contas é compartilhada durante operações de salas e reservas e exclusiva durante mutações de contas e sessões completas. O contador de IDs só é bloqueado no fechamento de uma criação bem-sucedida.
 
 | Tabela | Finalidade |
 |---|---|
@@ -183,7 +184,8 @@ Cliente Swing ou console → ClienteTcp → TCP/JSON → ServidorTcp
 | `sala_recursos` | Recursos da sala, preservando a ordem da lista |
 | `sala_slots` | Horários UTFPR da sala, sem duplicatas |
 | `reservas` | Usuário/sala, data, intervalo, assunto, participantes e criação |
-| `controle_transacoes` | Bloqueio entre servidores e sequências de IDs |
+| `controle_transacoes` | Sequências de IDs de salas e reservas |
+| `controle_contas` | Coordenação das alterações de contas e sessões com as operações de salas e reservas |
 
 O e-mail continua `TEXT`, sem limite artificial de 255 caracteres e sem hash adicional. Sua unicidade é validada pelo Service e pelo repositório na seção crítica. Escritas externas que ignorem esse fluxo podem violar essa regra; a tabela não tem `UNIQUE(email)`. Remover um usuário elimina suas sessões e todas as reservas, passadas e futuras. Salas com reservas ainda não encerradas não podem ser excluídas.
 
@@ -211,7 +213,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE
     ON ep1_reserva_salas_teste.* TO 'ep1_teste'@'localhost';
 ```
 
-Configure `config/mysql-test.properties` conforme o exemplo correspondente. As baterias MySQL recusam outro nome de banco, usam lock para impedir execuções simultâneas e limpam os dados de testes ao terminar. Elas não devem apontar para o banco da aplicação. Os testes legados de arquivo usam exclusivamente o caminho protegido `build/ep1-teste.json`.
+Para atualizar uma base de testes existente, aplique as mesmas migrações indicando explicitamente `ep1_reserva_salas_teste`. Configure `config/mysql-test.properties` conforme o exemplo correspondente. As baterias MySQL recusam outro nome de banco, usam lock para impedir execuções simultâneas e limpam os dados de testes ao terminar. Elas não devem apontar para o banco da aplicação. Os testes legados de arquivo usam exclusivamente o caminho protegido `build/ep1-teste.json`.
 
 Com ambiente gráfico, execute a bateria completa e o testador oficial na mesma sequência:
 

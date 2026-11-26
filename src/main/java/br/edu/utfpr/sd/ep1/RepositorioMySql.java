@@ -13,9 +13,11 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.TreeSet;
 import java.util.function.Function;
 
-/** Uma secao critica no InnoDB protege inclusive processos/servidores diferentes. */
+/** Locks InnoDB protegem as alteracoes entre processos e servidores. */
 public final class RepositorioMySql implements RepositorioUsuarios {
     private static final DateTimeFormatter DATA = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private static final DateTimeFormatter HORA = DateTimeFormatter.ofPattern("HH:mm");
@@ -40,10 +42,38 @@ public final class RepositorioMySql implements RepositorioUsuarios {
     }
 
     private static void iniciar(Connection c) throws SQLException {
-        c.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
+        c.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
         c.setAutoCommit(false);
-        try (var s = c.prepareStatement("SELECT id FROM controle_transacoes WHERE id=1 FOR UPDATE"); var r = s.executeQuery()) {
-            if (!r.next()) throw new SQLException("Execute sql/schema.sql antes de iniciar");
+    }
+
+    private static Long consultarId(Connection c, String sql, Object parametro) throws SQLException {
+        try (var s = c.prepareStatement(sql)) {
+            s.setObject(1, parametro);
+            try (var r = s.executeQuery()) { return r.next() ? r.getLong(1) : null; }
+        }
+    }
+
+    private static void travarContas(Connection c, boolean exclusiva) throws SQLException {
+        String modo = exclusiva ? " FOR UPDATE" : " LOCK IN SHARE MODE";
+        if (consultarId(c, "SELECT id FROM controle_contas WHERE id=?" + modo, 1) == null)
+            throw new SQLException("Aplique sql/migrations/004-protocolo-2.10.0.sql");
+    }
+
+    private static void travarSalas(Connection c, String op, JsonObject pedido, Long origem) throws SQLException {
+        if (!List.of("create_reservation", "update_reservation", "delete_reservation", "update_room", "delete_room").contains(op)) return;
+        TreeSet<Long> ids = new TreeSet<>();
+        if (origem != null) ids.add(origem);
+        String destino = Protocolo.string(pedido, "room_id");
+        if (destino != null && !destino.isEmpty()) ids.add(Long.parseLong(destino));
+        for (long id : ids) consultarId(c, "SELECT id FROM salas WHERE id=? FOR UPDATE", id);
+    }
+
+    private static void travarSessao(Connection c, JsonObject pedido) throws SQLException {
+        String token = Protocolo.string(pedido, "token");
+        if (token == null) return;
+        try (var s = c.prepareStatement("SELECT token FROM sessoes WHERE token=? FOR UPDATE")) {
+            s.setString(1, token);
+            try (var r = s.executeQuery()) { r.next(); }
         }
     }
 
@@ -51,26 +81,89 @@ public final class RepositorioMySql implements RepositorioUsuarios {
         try (Connection c = config.abrir()) {
             try {
                 iniciar(c);
+                travarContas(c, false);
                 Banco b = ler(c);
                 b.validarIntegridade();
                 c.commit();
                 return b;
             } catch (SQLException | IOException | RuntimeException e) { rollback(c, e); throw e; }
-        } catch (SQLException e) { throw new IOException("Falha de leitura MySQL (SQLState " + e.getSQLState() + ")", e); }
+        } catch (SQLException e) {
+            if (e.getErrorCode() == 1146)
+                throw new IOException("Schema incompleto. Confira sql/schema.sql e sql/migrations/004-protocolo-2.10.0.sql", e);
+            throw new IOException("Falha de leitura MySQL (SQLState " + e.getSQLState() + ")", e);
+        }
     }
 
     @Override public JsonObject transacionar(Function<Banco, JsonObject> operacao) throws IOException {
-        try (Connection c = config.abrir()) {
-            try {
-                iniciar(c);
-                Banco anterior = ler(c), novo = anterior.copiar();
-                JsonObject resposta = operacao.apply(novo);
-                novo.validarIntegridade();
-                salvar(c, anterior, novo);
-                c.commit();
-                return resposta;
-            } catch (SQLException | IOException | RuntimeException e) { rollback(c, e); throw e; }
-        } catch (SQLException e) { throw new IOException("Falha de transacao MySQL (SQLState " + e.getSQLState() + ")", e); }
+        return transacionar(null, operacao);
+    }
+
+    @Override public JsonObject transacionar(JsonObject pedido, Function<Banco, JsonObject> operacao) throws IOException {
+        String op = pedido == null ? "" : Protocolo.string(pedido, "op");
+        boolean exclusiva = pedido == null || List.of("register", "login", "logout", "update_user",
+                "delete_user", "admin_update_user", "admin_delete_user").contains(op);
+        boolean mudaReserva = op.equals("update_reservation") || op.equals("delete_reservation");
+        Long reserva = mudaReserva ? Long.valueOf(Protocolo.string(pedido, "reservation_id")) : null;
+        boolean gravaSala = op.equals("create_room") || op.equals("update_room");
+        for (int tentativa = 0; tentativa < 8; tentativa++) {
+            try (Connection c = config.abrir()) {
+                // Localizar a origem antes da transacao evita abrir o snapshot antes dos locks.
+                Long origem = mudaReserva ? consultarId(c, "SELECT sala_id FROM reservas WHERE id=?", reserva) : null;
+                try {
+                    iniciar(c);
+                    travarContas(c, exclusiva);
+                    if (!exclusiva) {
+                        travarSalas(c, op, pedido, origem);
+                        travarSessao(c, pedido);
+                    }
+                    Banco anterior = ler(c);
+                    if (mudaReserva && !Objects.equals(origem, salaDaReserva(anterior, reserva))) {
+                        c.rollback();
+                        continue;
+                    }
+                    Banco novo = anterior.copiar();
+                    JsonObject resposta = operacao.apply(novo);
+                    if (!exclusiva && "201".equals(Protocolo.string(resposta, "status")))
+                        atribuirId(c, op, anterior, novo, resposta);
+                    novo.validarIntegridade();
+                    salvar(c, anterior, novo);
+                    c.commit();
+                    return resposta;
+                } catch (SQLException | IOException | RuntimeException e) {
+                    rollback(c, e);
+                    throw e;
+                }
+            } catch (SQLException e) {
+                // O nome de sala e unico mesmo para duas salas com locks distintos.
+                if (!gravaSala || e.getErrorCode() != 1062)
+                    throw new IOException("Falha de transacao MySQL (SQLState " + e.getSQLState() + ")", e);
+            }
+        }
+        throw new IOException("Estado mudou durante a transacao; tente novamente");
+    }
+
+    private static Long salaDaReserva(Banco banco, long reserva) {
+        for (var r : banco.reservas) if (Long.parseLong(r.id) == reserva) return Long.valueOf(r.salaId);
+        return null;
+    }
+
+    private static void atribuirId(Connection c, String op, Banco anterior, Banco novo, JsonObject resposta)
+            throws SQLException {
+        boolean sala = op.equals("create_room");
+        String coluna = sala ? "proxima_sala" : "proxima_reserva";
+        Long id = consultarId(c, "SELECT " + coluna + " FROM controle_transacoes WHERE id=? FOR UPDATE", 1);
+        if (id == null || id > 9999999999L) throw new SQLException("IDs esgotados ou sequencia ausente");
+        String numero = Long.toString(id);
+        if (sala) {
+            novo.salas.get(novo.salas.size() - 1).id = numero;
+            anterior.proximaSalaId = id;
+            novo.proximaSalaId = id + 1;
+        } else {
+            novo.reservas.get(novo.reservas.size() - 1).id = numero;
+            anterior.proximaReservaId = id;
+            novo.proximaReservaId = id + 1;
+        }
+        resposta.addProperty(sala ? "room_id" : "reservation_id", numero);
     }
 
     private static void rollback(Connection c, Exception original) {
@@ -178,6 +271,9 @@ public final class RepositorioMySql implements RepositorioUsuarios {
                     : "INSERT INTO reservas(sala_id,usuario_id,data,inicio,fim,assunto,participantes,criado_em,id) VALUES(?,?,?,?,?,?,?,?,?)";
             executar(c, sql, r.salaId, r.usuarioId, r.data, r.inicio, r.fim, r.assunto, r.participantes, r.createdAt, r.id);
         }
-        executar(c, "UPDATE controle_transacoes SET proxima_sala=?,proxima_reserva=? WHERE id=1", b.proximaSalaId, b.proximaReservaId);
+        if (antes.proximaSalaId != b.proximaSalaId)
+            executar(c, "UPDATE controle_transacoes SET proxima_sala=? WHERE id=1", b.proximaSalaId);
+        if (antes.proximaReservaId != b.proximaReservaId)
+            executar(c, "UPDATE controle_transacoes SET proxima_reserva=? WHERE id=1", b.proximaReservaId);
     }
 }

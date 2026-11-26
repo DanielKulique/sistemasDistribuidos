@@ -5,6 +5,9 @@ import com.google.gson.JsonObject;
 import java.awt.BorderLayout;
 import java.awt.GridLayout;
 import java.awt.Dimension;
+import java.time.Clock;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -21,10 +24,17 @@ final class PainelOperacoes extends JPanel {
     private final JTextArea detalhes = new JTextArea(5, 40);
     private final transient List<String> operacoes;
     private final transient Map<String, JsonObject> formulariosComErro = new LinkedHashMap<>();
+    private final transient Map<String, String> catalogoSalas = new LinkedHashMap<>();
+    private final transient Clock clock;
     private boolean admin;
 
     PainelOperacoes(String grupo, Consumer<JsonObject> enviar) {
+        this(grupo, enviar, Clock.systemUTC());
+    }
+
+    PainelOperacoes(String grupo, Consumer<JsonObject> enviar, Clock clock) {
         super(new BorderLayout(8, 8));
+        this.clock = clock;
         operacoes = OperacoesCliente.grupo(grupo);
         JPanel acoes = new JPanel(new GridLayout(0, 3, 6, 6));
         for (String op : operacoes) {
@@ -57,6 +67,7 @@ final class PainelOperacoes extends JPanel {
         tabela.setModel(new DefaultTableModel());
         detalhes.setText("");
         formulariosComErro.clear();
+        catalogoSalas.clear();
     }
 
     private JsonObject formulario(String op) {
@@ -88,9 +99,10 @@ final class PainelOperacoes extends JPanel {
                 String inicial = Protocolo.string(anterior, campo);
                 if (campo.equals("resources") && anterior.has(campo))
                     inicial = String.join(", ", SalaService.lista(anterior.getAsJsonArray(campo)));
-                if (inicial == null && List.of("room_id", "reservation_id", "target_user").contains(campo))
+                boolean destino = op.equals("update_reservation") && campo.equals("room_id");
+                if (inicial == null && !destino && List.of("room_id", "reservation_id", "target_user").contains(campo))
                     inicial = selecionado(campo.equals("target_user") ? "user" : campo);
-                campos.add(new JLabel(OperacoesCliente.rotulo(campo)
+                campos.add(new JLabel((destino ? "Sala de destino" : OperacoesCliente.rotulo(campo))
                         + (OperacoesCliente.obrigatorio(op, campo) ? "" : " (opcional)")));
                 JComponent entrada = entrada(op, campo, inicial);
                 entrada.setMaximumSize(new Dimension(Integer.MAX_VALUE, 30));
@@ -127,6 +139,14 @@ final class PainelOperacoes extends JPanel {
 
     private JComponent entrada(String op, String campo, String inicial) {
         if (campo.equals("password")) return new JPasswordField(28);
+        if (op.equals("update_reservation") && campo.equals("room_id") && !catalogoSalas.isEmpty()) {
+            JComboBox<String> opcoes = new JComboBox<>();
+            opcoes.setEditable(true);
+            opcoes.addItem("");
+            catalogoSalas.forEach((id, nome) -> opcoes.addItem(id + " — " + nome));
+            opcoes.setSelectedItem(inicial == null ? "" : inicial);
+            return opcoes;
+        }
         if (List.of("start_time", "end_time", "role", "scope", "room_status").contains(campo)) {
             var esquema = Contrato.DOCUMENTO.getAsJsonObject("schemas").getAsJsonObject(campo);
             JComboBox<String> opcoes = new JComboBox<>();
@@ -142,7 +162,12 @@ final class PainelOperacoes extends JPanel {
     }
 
     private static String texto(JComponent entrada) {
-        if (entrada instanceof JComboBox<?> combo) return (String) combo.getSelectedItem();
+        if (entrada instanceof JComboBox<?> combo) {
+            Object valor = combo.isEditable() ? combo.getEditor().getItem() : combo.getSelectedItem();
+            String texto = valor == null ? "" : valor.toString();
+            int separador = combo.isEditable() ? texto.indexOf(" — ") : -1;
+            return separador < 0 ? texto : texto.substring(0, separador);
+        }
         if (entrada instanceof JPasswordField senha) {
             char[] valor = senha.getPassword();
             try { return new String(valor); }
@@ -162,16 +187,60 @@ final class PainelOperacoes extends JPanel {
                 dados.remove("password");
                 formulariosComErro.put(op, dados);
             }
+            if ("409".equals(Protocolo.string(res, "status")) && OperacoesCliente.consultaAposErro(req, res) != null)
+                detalhes.append("\nVeja as alternativas em Salas e agenda. O formulário foi preservado.");
             return;
         }
         formulariosComErro.remove(op);
+        mostrarResultado(req, res, false);
+    }
+
+    void atualizarCatalogo(JsonObject req, JsonObject res) {
+        if (!"200".equals(Protocolo.string(res, "status"))) return;
+        String op = Protocolo.string(req, "op");
+        if (op.equals("list_rooms")) {
+            if (!req.has("date") && !req.has("min_capacity")) catalogoSalas.clear();
+            for (var item : res.getAsJsonArray("rooms")) guardarSala(item.getAsJsonObject());
+        } else if (op.equals("read_room")) guardarSala(res);
+        else if (op.equals("delete_room")) catalogoSalas.remove(Protocolo.string(req, "room_id"));
+    }
+
+    private void guardarSala(JsonObject sala) {
+        catalogoSalas.put(Protocolo.string(sala, "room_id"), Protocolo.string(sala, "name"));
+    }
+
+    void mostrarResultado(JsonObject req, JsonObject res, boolean preservarDetalhes) {
+        String op = Protocolo.string(req, "op");
+        if (!operacoes.contains(op)) return;
+        var agora = LocalDateTime.now(clock.withZone(SalaService.FUSO));
+        boolean faixaIniciada = (op.equals("list_rooms") || op.equals("check_availability"))
+                && agora.toLocalDate().toString().equals(Protocolo.string(req, "date"))
+                && Contrato.campo("start_time", req.get("start_time"))
+                && !LocalTime.parse(Protocolo.string(req, "start_time")).isAfter(agora.toLocalTime());
+        if (faixaIniciada) {
+            res = res.deepCopy();
+            res.remove("available");
+            if (res.has("rooms"))
+                res.getAsJsonArray("rooms").forEach(sala -> sala.getAsJsonObject().remove("available"));
+        }
         JsonArray linhas = null;
         for (String lista : new String[] {"users", "rooms", "reservations", "agenda"}) if (res.has(lista)) linhas = res.getAsJsonArray(lista);
+        if (res.has("agenda")) {
+            if (agora.toLocalDate().toString().equals(Protocolo.string(res, "date"))) {
+                var futuras = new JsonArray();
+                for (var item : linhas) {
+                    String inicio = Protocolo.string(item.getAsJsonObject(), "start_time");
+                    if (LocalTime.parse(inicio).isAfter(agora.toLocalTime())) futuras.add(item);
+                }
+                linhas = futuras;
+            }
+        }
         StringBuilder texto = new StringBuilder(detalhes.getText());
         for (var campo : res.entrySet()) if (!List.of("op", "status", "message").contains(campo.getKey())
                 && Contrato.DOCUMENTO.getAsJsonObject("schemas").has(campo.getKey()) && campo.getValue().isJsonPrimitive())
             texto.append("\n").append(OperacoesCliente.rotulo(campo.getKey())).append(": ").append(campo.getValue().getAsString());
-        detalhes.setText(texto.toString());
+        if (faixaIniciada) texto.append("\nA faixa de hoje já começou. Informe um horário futuro para reservar.");
+        if (!preservarDetalhes) detalhes.setText(texto.toString());
         if (linhas == null) { linhas = new JsonArray(); JsonObject dado = res.deepCopy();
             dado.remove("op"); dado.remove("status"); dado.remove("message"); linhas.add(dado); }
         var colunas = new java.util.LinkedHashSet<String>();

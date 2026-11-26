@@ -1,4 +1,6 @@
-# EP-3 · Testes executados
+# EP-3 · Testes executados na versão 2.9.2
+
+Registro histórico de 25/11/2026. Os resultados vigentes estão no [relatório final de conformidade 2.10.0](RELATORIO-CONFORMIDADE-PROTOCOLO-2.10.0-FINAL.md).
 
 ## Ambiente e resultados
 

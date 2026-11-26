@@ -389,7 +389,7 @@ public final class TesteComunicacao {
                 status(trocar(socket, req("login", "email", "ausente@teste.com", "password", "x"), "\r\n"), "401");
                 String logs = logDesde(inicio);
                 conferir(logs.contains("[protocolo] JSON invalido"), "Falta diagnostico de JSON");
-                conferir(logs.contains("[protocolo] [UTF-8 invalido; Base64]"), "Falta diagnostico de UTF-8");
+                conferir(logs.contains("[protocolo] [UTF-8 invalido; conteudo omitido]"), "Falta diagnostico de UTF-8");
                 conferir(logs.contains("[protocolo] [linha acima de 8192 bytes"), "Falta diagnostico de limite");
                 conferir(logs.contains("[compat] framing CRLF aceito"), "Falta diagnostico de CRLF");
             }
@@ -404,7 +404,7 @@ public final class TesteComunicacao {
                 JsonObject sala = req("create_room", "token", token, "name", "Sala Compat", "capacity", "6", "location", "Bloco B");
                 sala.add("resources", Protocolo.GSON.toJsonTree(List.of("Programação", "ação", "ç", "ã", "áéíóú")));
                 sala.add("slots", Protocolo.GSON.toJsonTree(List.of("2M1")));
-                conferir(!Contrato.mensagem("create_room", sala), "Recursos com acentos não atendem ao schema 2.9.2");
+                conferir(!Contrato.mensagem("create_room", sala), "Recursos com acentos não atendem ao schema 2.10.0");
                 JsonObject invalida = trocar(socket, sala, "\r\n");
                 status(invalida, "400");
                 conferir("Dados da sala em formato invalido".equals(Protocolo.string(invalida, "message")),
@@ -492,6 +492,50 @@ public final class TesteComunicacao {
     }
 
     private static void clientesSimulados() {
+        caso("Cliente aceita o novo 404 de destino sem fechar nem reenviar", () -> {
+            var req = SuporteEp3.mover("a".repeat(64), "1", "2", "2030-01-07");
+            var esperado = Protocolo.resposta("update_reservation_response", "404", "Sala nao encontrada");
+            try (Simulado simulado = new Simulado((socket, numero) -> {
+                Protocolo.ler(socket.getInputStream());
+                Protocolo.enviar(socket.getOutputStream(), esperado);
+                Protocolo.ler(socket.getInputStream());
+                Protocolo.enviar(socket.getOutputStream(), Protocolo.resposta("logout_response", "200", "Logout realizado com sucesso"));
+            }); ClienteTcp cliente = new ClienteTcp("127.0.0.1", simulado.porta(), SILENCIO)) {
+                conferir(esperado.equals(cliente.enviar(req)), "404 de sala não foi interpretado como resposta de negócio");
+                status(cliente.enviar(pedidoCliente("logout")), "200");
+                conferir(simulado.pedidos.get() == 1, "Cliente encerrou ou reenviou ao receber o 404");
+            }
+        });
+        caso("Cliente verifica sala, data, horários e contexto da agenda recebida", () -> {
+            var pedido = req("read_room", "token", "a".repeat(64), "room_id", "1", "date", "2030-01-07");
+            var agenda = Protocolo.interpretar("""
+                {"op":"read_room_response","status":"200","message":"Consulta realizada com sucesso",
+                 "room_id":"1","name":"Sala","capacity":"8","location":"Bloco A","resources":[],"room_status":"active",
+                 "slots":["2M1"],"date":"2030-01-07","agenda":[{"slot":"2M1","start_time":"07:30","end_time":"08:20","slot_status":"livre"}]}
+                """.replace("\n", ""));
+            try (Simulado simulado = responder(agenda.toString());
+                    ClienteTcp cliente = new ClienteTcp("127.0.0.1", simulado.porta(), SILENCIO)) {
+                conferir(agenda.equals(cliente.enviar(pedido)), "Agenda correta foi rejeitada");
+            }
+            for (String campo : List.of("room_id", "date", "start_time", "agenda", "sem_data_no_pedido")) {
+                var req = pedido.deepCopy();
+                var res = agenda.deepCopy();
+                switch (campo) {
+                    case "room_id" -> res.addProperty(campo, "2");
+                    case "date" -> res.addProperty(campo, "2030-01-14");
+                    case "start_time" -> res.getAsJsonArray("agenda").get(0).getAsJsonObject().addProperty(campo, "08:20");
+                    case "agenda" -> res.remove(campo);
+                    case "sem_data_no_pedido" -> req.remove("date");
+                    default -> throw new AssertionError(campo);
+                }
+                try (Simulado simulado = responder(res.toString());
+                        ClienteTcp cliente = new ClienteTcp("127.0.0.1", simulado.porta(), SILENCIO)) {
+                    boolean rejeitada = false;
+                    try { cliente.enviar(req); } catch (ErroProtocoloException e) { rejeitada = true; }
+                    conferir(rejeitada && simulado.pedidos.get() == 1, "Inconsistência aceita: " + campo);
+                }
+            }
+        });
         caso("Cliente aceita todas as variantes de resposta extraidas do AsyncAPI", () -> {
             JsonObject fixture = Protocolo.GSON.fromJson(Files.readString(Path.of("src/test/resources/respostas-ep1.json")), JsonObject.class);
             conferir("2.8.0".equals(Protocolo.string(fixture, "versao")), "Fixture corresponde a outra versao do protocolo");
@@ -747,6 +791,43 @@ public final class TesteComunicacao {
                     ClienteTcp cliente = new ClienteTcp("127.0.0.1", simulado.porta(), SILENCIO)) {
                 status(cliente.enviar(pedidoCliente("login")), "500");
                 conferir(simulado.pedidos.get() == 1, "Cliente reenviou automaticamente uma resposta 500 completa");
+            }
+        });
+        caso("Todas as 21 operações devolvem e aceitam o envelope 500 exato", () -> {
+            RepositorioArquivo real = new RepositorioArquivo(config);
+            var falho = new RepositorioUsuarios() {
+                @Override public Banco carregar() throws IOException { return real.carregar(); }
+                @Override public JsonObject transacionar(java.util.function.Function<Banco, JsonObject> operacao)
+                        throws IOException { throw new IOException("Falha de persistência simulada"); }
+            };
+            String t = "a".repeat(64), dia = "2030-01-07";
+            List<JsonObject> pedidos = List.of(
+                    SuporteEp3.req("register", null, "user", "falha", "email", "falha@teste.com", "password", "senha"),
+                    SuporteEp3.req("login", null, "email", "falha@teste.com", "password", "senha"),
+                    SuporteEp3.req("logout", t), SuporteEp3.req("read_user", t),
+                    SuporteEp3.req("update_user", t, "user", "novo", "password", ""),
+                    SuporteEp3.req("delete_user", t, "password", "senha"), SuporteEp3.req("admin_list_users", t),
+                    SuporteEp3.req("admin_read_user", t, "target_user", "falha"),
+                    SuporteEp3.req("admin_update_user", t, "target_user", "falha", "user", "novo", "password", "", "role", ""),
+                    SuporteEp3.req("admin_delete_user", t, "target_user", "falha"),
+                    SuporteEp3.sala(t, "Sala", "2M1"), SuporteEp3.req("list_rooms", t), SuporteEp3.req("read_room", t, "room_id", "1"),
+                    SuporteEp3.req("update_room", t, "room_id", "1", "name", "Nova", "capacity", "", "location", "", "room_status", ""),
+                    SuporteEp3.req("delete_room", t, "room_id", "1"),
+                    SuporteEp3.req("check_availability", t, "room_id", "1", "date", dia, "start_time", "07:30", "end_time", "08:20"),
+                    SuporteEp3.criar(t, "1", dia, "07:30", "08:20"), SuporteEp3.req("list_reservations", t),
+                    SuporteEp3.req("read_reservation", t, "reservation_id", "1"), SuporteEp3.mover(t, "1", "2", null),
+                    SuporteEp3.req("delete_reservation", t, "reservation_id", "1"));
+            var versao = Contrato.DOCUMENTO.getAsJsonObject("access").keySet();
+            conferir(pedidos.stream().map(p -> Protocolo.string(p, "op")).collect(java.util.stream.Collectors.toSet())
+                    .equals(versao.stream().filter(op -> !op.equals("linha_invalida")).collect(java.util.stream.Collectors.toSet())),
+                    "A bateria deve cobrir todas as operações");
+            var clock = Clock.fixed(java.time.Instant.parse("2030-01-07T10:00:00Z"), SalaService.FUSO);
+            try (var servidor = new SuporteEp3.ServidorDeTeste(falho, clock, SILENCIO); var cliente = servidor.cliente()) {
+                for (var pedido : pedidos) {
+                    String op = Protocolo.string(pedido, "op");
+                    conferir(Protocolo.resposta(op + "_response", "500", "Erro interno do servidor").equals(cliente.enviar(pedido)),
+                            "Envelope 500 divergente em " + op);
+                }
             }
         });
         caso("Resposta de login perdida demonstra conflito 409 no reenvio", () -> {

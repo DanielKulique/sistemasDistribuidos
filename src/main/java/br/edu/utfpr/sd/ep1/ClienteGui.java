@@ -237,6 +237,9 @@ public final class ClienteGui extends JFrame {
                 : desconectar ? "Desconectando…" : "Conectando…");
         atualizarControles();
         new SwingWorker<JsonObject, Void>() {
+            private JsonObject consulta;
+            private JsonObject lista;
+
             @Override protected JsonObject doInBackground() throws IOException {
                 if (desconectar) {
                     if (cliente != null) cliente.close();
@@ -252,13 +255,28 @@ public final class ClienteGui extends JFrame {
                     cliente.conectar();
                     return null;
                 }
-                return cliente.enviar(req);
+                JsonObject resposta = cliente.enviar(req);
+                consulta = OperacoesCliente.consultaAposErro(req, resposta);
+                if (consulta != null) {
+                    consulta.addProperty("token", Protocolo.string(req, "token"));
+                    try { lista = cliente.enviar(consulta); }
+                    catch (IOException e) { registrar("[GUI] Falha ao recarregar listagem: " + e.getMessage()); }
+                }
+                return resposta;
             }
             @Override protected void done() {
                 boolean encerrar = false;
                 try {
                     JsonObject resposta = get();
-                    if (req != null) tratar(req, resposta);
+                    if (req != null) {
+                        tratar(req, resposta);
+                        if (lista != null && "200".equals(Protocolo.string(lista, "status"))) {
+                            reservas.atualizarCatalogo(consulta, lista);
+                            usuarios.mostrarResultado(consulta, lista, true);
+                            salas.mostrarResultado(consulta, lista, true);
+                            reservas.mostrarResultado(consulta, lista, true);
+                        } else if (lista != null && "401".equals(Protocolo.string(lista, "status"))) tratar(consulta, lista);
+                    }
                     else status.setText(desconectar ? "Conexão encerrada." : "Conexão TCP estabelecida.");
                     encerrar = fechar && token == null;
                 } catch (InterruptedException e) {
@@ -307,6 +325,7 @@ public final class ClienteGui extends JFrame {
                     + "\nPerfil: " + Protocolo.string(res, "role") + "\nCriado em: " + Protocolo.string(res, "created_at"));
         }
         if (op.equals("read_user") && codigo.equals("200")) perfil = Protocolo.string(res, "role");
+        reservas.atualizarCatalogo(req, res);
         usuarios.mostrar(req, res); salas.mostrar(req, res); reservas.mostrar(req, res);
         if (op.equals("update_user") && codigo.equals("200")) {
             novoNome.setText("");

@@ -11,7 +11,7 @@ import java.util.HashSet;
 final class Contrato {
     static final JsonObject DOCUMENTO;
     static {
-        var recurso = Contrato.class.getResourceAsStream("/contrato-2.9.2.json");
+        var recurso = Contrato.class.getResourceAsStream("/contrato-2.10.0.json");
         if (recurso == null) throw new IllegalStateException("Recurso do protocolo ausente no classpath");
         try (var leitor = new InputStreamReader(recurso, StandardCharsets.UTF_8)) {
             DOCUMENTO = Protocolo.GSON.fromJson(leitor, JsonObject.class);

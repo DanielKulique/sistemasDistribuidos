@@ -15,6 +15,7 @@ public final class Servidor {
             System.err.println("Uso: servidor.sh [--gui] [porta] [config/mysql.properties]");
             System.exit(1);
         }
+        LogServidor log = new LogServidor(System.out, System.err, null);
         try {
             EntradaConsole console = new EntradaConsole();
             int porta = args.length > 0 ? EntradaConsole.validarPorta(args[0]) : gui ? 5000 : console.porta("Porta do servidor: ");
@@ -23,24 +24,24 @@ public final class Servidor {
                 ServidorGui.abrir(porta, arquivo);
                 return;
             }
-            UsuarioService usuarios = new UsuarioService(new RepositorioMySql(ConfiguracaoMySql.carregar(arquivo)), Clock.systemUTC());
-            try (ServidorTcp servidor = new ServidorTcp(porta, usuarios, System.out)) {
-                registrarEncerramento(servidor);
-                System.out.println("Configuracao MySQL: " + arquivo.toAbsolutePath());
+            UsuarioService usuarios = new UsuarioService(new RepositorioMySql(ConfiguracaoMySql.carregar(arquivo)), Clock.systemUTC(), log::erro);
+            try (ServidorTcp servidor = new ServidorTcp(porta, usuarios, log, ServidorTcp.TIMEOUT_INATIVIDADE_MS)) {
+                registrarEncerramento(servidor, log);
+                log.evento("Configuracao MySQL: " + arquivo.toAbsolutePath());
                 servidor.executar();
             }
         } catch (BindException e) {
-            System.err.println("Porta ocupada. Escolha outra porta.");
+            log.erro("Porta ocupada. Escolha outra porta.");
             System.exit(1);
         } catch (IOException | IllegalArgumentException e) {
-            System.err.println("Nao foi possivel iniciar o servidor: " + e.getMessage());
+            log.erro("Nao foi possivel iniciar o servidor: " + e.getMessage());
             System.exit(1);
         }
     }
 
-    private static void registrarEncerramento(ServidorTcp servidor) {
+    private static void registrarEncerramento(ServidorTcp servidor, LogServidor log) {
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-            try { servidor.close(); } catch (IOException e) { System.err.println(e.getMessage()); }
+            try { servidor.close(); } catch (IOException e) { log.erro("Falha ao parar — " + e.getMessage()); }
         }, "encerrar-servidor"));
     }
 }

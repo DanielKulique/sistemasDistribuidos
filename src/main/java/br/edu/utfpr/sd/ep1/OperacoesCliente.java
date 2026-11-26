@@ -65,4 +65,33 @@ final class OperacoesCliente {
             req.add(campo, valores);
         } else req.addProperty(campo, texto);
     }
+
+    static JsonObject consultaAposErro(JsonObject pedido, JsonObject resposta) {
+        String op = Protocolo.string(pedido, "op"), status = Protocolo.string(resposta, "status");
+        JsonObject consulta = new JsonObject();
+        if ("404".equals(status)) {
+            String grupo = Protocolo.string(resposta, "message");
+            String listar = switch (grupo) {
+                case "Usuario nao encontrado" -> "admin_list_users";
+                case "Sala nao encontrada" -> "list_rooms";
+                case "Reserva nao encontrada" -> "list_reservations";
+                default -> null;
+            };
+            if (listar == null) return null;
+            consulta.addProperty("op", listar);
+            return consulta;
+        }
+        if (!"409".equals(status) || !List.of("create_reservation", "update_reservation").contains(op)
+                || !List.of("Sala ja reservada no periodo solicitado", "Sala indisponivel para reserva",
+                    "Horario fora do funcionamento da sala").contains(Protocolo.string(resposta, "message"))) return null;
+        consulta.addProperty("op", "list_rooms");
+        String data = Protocolo.string(pedido, "date"), inicio = Protocolo.string(pedido, "start_time"),
+                fim = Protocolo.string(pedido, "end_time");
+        if (data != null && SalaService.dataValida(data) && SalaService.periodoValido(inicio, fim)) {
+            consulta.addProperty("date", data);
+            consulta.addProperty("start_time", inicio);
+            consulta.addProperty("end_time", fim);
+        }
+        return consulta;
+    }
 }
