@@ -1,6 +1,6 @@
 # Interoperabilidade TCP/JSON
 
-A aplicação usa a versão 2.10.0 do [AsyncAPI oficial](asyncapi.yaml).
+A aplicação usa a versão 2.11.0 do [AsyncAPI oficial](asyncapi.yaml).
 
 ```text
 Formato oficial: TCP → JSON → UTF-8 → 1 objeto JSON por linha → saída LF
@@ -31,7 +31,7 @@ TCP bytes → framing/limite → UTF-8 estrito → remover um CR terminal
 Não há trim de e-mail, senha ou horário, conversão automática de maiúsculas,
 remoção de acentos ou correção de JSON. Por exemplo, `"password":"senha123 "`,
 `"email":" admin@admin.com"` e `"end_time":"08:20 "` continuam inválidos.
-Na versão 2.10.0, `resources`, `topic`, nomes de usuário e nomes de sala seguem as expressões regulares do contrato e rejeitam acentos.
+`resources`, `topic`, nomes de usuário e nomes de sala seguem as expressões regulares do contrato e rejeitam acentos.
 
 ## Charset e clientes Windows
 

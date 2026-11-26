@@ -7,7 +7,7 @@ import yaml
 
 root = Path(__file__).resolve().parents[1]
 raw = (root / "docs/asyncapi.yaml").read_bytes()
-assert hashlib.sha256(raw).hexdigest() == "5de82920dbc37da614698997ebfcf680de92212cb3987e0062b330826ee0960e"
+assert hashlib.sha256(raw).hexdigest() == "4ac884c4ea62ff68ce612bb8ce4030e40c1c497f7f3647703b07c2cd27a7d6fc"
 doc = yaml.safe_load(raw)
 artifact = {
     "version": doc["info"]["version"],
@@ -16,5 +16,5 @@ artifact = {
     "messages": {key: value["payload"] for key, value in doc["components"]["messages"].items()},
     "access": {key: value.get("x-acesso") for key, value in doc["operations"].items()},
 }
-(root / "src/main/resources/contrato-2.10.0.json").write_text(
-    json.dumps(artifact, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+(root / "src/main/resources/contrato-2.11.0.json").write_bytes(
+    (json.dumps(artifact, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))

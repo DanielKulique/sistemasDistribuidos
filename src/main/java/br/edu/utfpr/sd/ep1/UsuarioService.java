@@ -69,6 +69,39 @@ public final class UsuarioService {
         });
     }
 
+    JsonObject popularAvaliacao(List<JsonObject> cadastros, List<JsonObject> laboratorios) throws IOException {
+        for (JsonObject cadastro : cadastros)
+            if (!Contrato.mensagem("register", cadastro))
+                throw new IllegalArgumentException("Cadastro de demonstracao fora do contrato");
+        for (JsonObject laboratorio : laboratorios) {
+            // A identidade administrativa vem do comando local com acesso JDBC, sem criar sessao TCP.
+            JsonObject validacao = laboratorio.deepCopy();
+            validacao.addProperty("token", "0".repeat(64));
+            if (!Contrato.mensagem("create_room", validacao))
+                throw new IllegalArgumentException("Laboratorio de demonstracao fora do contrato");
+        }
+        // A mesma trava exclusiva protege contas, salas e as sequencias durante todo o lote.
+        return repositorio.transacionar(banco -> {
+            int usuarios = 0, salasCriadas = 0;
+            for (JsonObject req : cadastros)
+                if (cadastroNovo(cadastrar(banco, req))) usuarios++;
+            for (JsonObject req : laboratorios)
+                if (cadastroNovo(salas.executar(banco, req, null, true))) salasCriadas++;
+            JsonObject resultado = new JsonObject();
+            resultado.addProperty("usuarios", usuarios);
+            resultado.addProperty("salas", salasCriadas);
+            return resultado;
+        });
+    }
+
+    private static boolean cadastroNovo(JsonObject resposta) {
+        return switch (Protocolo.string(resposta, "status")) {
+            case "201" -> true;
+            case "409" -> false; // Preserva sala ou conta que já ocupa o nome/e-mail.
+            default -> throw new IllegalStateException("Falha no cadastro de demonstracao");
+        };
+    }
+
     private JsonObject validar(JsonObject req, String op) {
         if (op.equals("delete_user") && !Contrato.campo("token", req.get("token")))
             return resposta(op, "400", "Token em formato invalido");

@@ -71,6 +71,7 @@
   </target>
   <target name="test-ep3-db" depends="compile-tests" description="EP-3 funcional e concorrência com MySQL/MariaDB">
     <java classname="br.edu.utfpr.sd.ep1.TesteEp3" fork="true" failonerror="true" dir="${basedir}"><classpath refid="tests"/><arg value="${mysql.test.config}"/></java>
+    <java classname="br.edu.utfpr.sd.ep1.TesteProtocolo211" fork="true" failonerror="true" dir="${basedir}"><classpath refid="tests"/><arg value="${mysql.test.config}"/></java>
     <java classname="br.edu.utfpr.sd.ep1.TesteConcorrenciaEp3" fork="true" failonerror="true" dir="${basedir}"><classpath refid="tests"/><arg value="${mysql.test.config}"/></java>
   </target>
   <target name="test-ep3" depends="test-ep3-db" description="EP-3 completa, incluindo Swing">

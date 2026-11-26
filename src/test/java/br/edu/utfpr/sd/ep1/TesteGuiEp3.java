@@ -3,6 +3,7 @@ package br.edu.utfpr.sd.ep1;
 import static br.edu.utfpr.sd.ep1.SuporteEp3.*;
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.GraphicsEnvironment;
 import java.awt.Window;
 import java.awt.event.WindowEvent;
 import java.awt.image.BufferedImage;
@@ -90,6 +91,16 @@ public final class TesteGuiEp3 {
             String data = "2026-11-23";
             abas(b, 2);
             formulario(b, "list_rooms", Map.of(), "200");
+            formulario(b, "read_room", Map.of("room_id", sala), "200");
+            teste.conferir(linhas(b, "salasTabela") == 1 && tabelaContem(b, "salasTabela", "Sala GUI EP3"),
+                    "Consulta individual sem data exibe os dados da sala");
+            formulario(b, "read_room", Map.of(), "200");
+            teste.conferir(linhas(b, "salasTabela") == 2 && tabelaContem(b, "salasTabela", "Destino GUI EP3"),
+                    "Seleção padrão Todas as salas consulta sem room_id");
+            formulario(b, "read_room", Map.of("date", "2026-11-24"), "200");
+            teste.conferir(linhas(b, "salasTabela") == 3 && tabelaContem(b, "salasTabela", "3M2")
+                    && tabelaContem(b, "salasTabela", "Sala GUI EP3") && texto(b, "salasDetalhes").contains("2026-11-24"),
+                    "Agenda coletiva identifica as salas, inclusive a sala sem funcionamento");
             formulario(b, "read_room", Map.of("room_id", sala, "date", data), "200");
             teste.conferir(linhas(b, "salasTabela") == 2 && tabelaContem(b, "salasTabela", "livre"), "Agenda da sala exibe horários livres");
             formulario(b, "check_availability", Map.of("room_id", sala, "date", data, "start_time", "07:30", "end_time", "08:20"), "200");
@@ -110,6 +121,17 @@ public final class TesteGuiEp3 {
             formulario(b, "list_reservations", Map.of(), "200");
             teste.conferir(linhas(b, "reservasTabela") == 1, "Listagem própria mostra a reserva criada");
             captura(b, "build/gui-ep3-cliente.png");
+            edt(() -> {
+                var area = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
+                teste.conferir(area.contains(b.getBounds()) && area.contains(servidor.getBounds()),
+                        "Janelas cabem na área útil da tela");
+                JTable tabela = (JTable) item(b, "reservasTabela");
+                teste.conferir(tabela.getTableHeader().getVisibleRect().height > 0
+                        && tabela.getVisibleRect().height >= tabela.getRowHeight(),
+                        "Tabela de reservas mantém cabeçalho e uma linha visíveis: "
+                                + tabela.getTableHeader().getVisibleRect() + " / " + tabela.getVisibleRect());
+                return null;
+            });
             formulario(b, "update_reservation", Map.of("reservation_id", id, "topic", "Novo topico",
                     "participants", "3", "end_time", "08:20"), "200");
             formulario(b, "update_reservation", Map.of("reservation_id", id, "room_id", destino,
@@ -145,6 +167,14 @@ public final class TesteGuiEp3 {
 
             responsividade(b);
             atualizarPorOutraInstancia(servidor, a, b, porta);
+            DadosAvaliacao.preparar(banco.config, clock);
+            abas(b, 2);
+            formulario(b, "read_room", Map.of("date", "2026-11-30"), "200");
+            teste.conferir(linhas(b, "salasTabela") == 106 && tabelaContem(b, "salasTabela", "Laboratorio 06")
+                    && tabelaContem(b, "salasTabela", "2N5"), "Swing apresenta todos os horários da resposta grande");
+            aguardar(() -> respostaGrande(texto(b, "mensagensRespostas")) && respostaGrande(texto(servidor, "mensagensRespostas")),
+                    "Resposta grande completa aparece nos logs das duas GUIs");
+            teste.conferir(respostaGrande(saidaServidor.toString(StandardCharsets.UTF_8)), "Terminal do servidor contém a resposta grande");
             captura(servidor, "build/gui-ep3-servidor.png");
         } finally {
             edt(() -> {
@@ -155,6 +185,11 @@ public final class TesteGuiEp3 {
             aguardar(() -> edt(() -> !servidor.isDisplayable()), "encerramento da janela servidor");
         }
         conferirDuplaSaida(servidor);
+    }
+
+    private static boolean respostaGrande(String historico) {
+        return historico.lines().anyMatch(linha -> linha.contains("read_room_response") && linha.contains("\"count\":\"8\"")
+                && linha.contains("Laboratorio 06") && linha.endsWith("}]}]}") && linha.length() > 8192);
     }
 
     private void filtrarAgendaDeHoje() throws Exception {
@@ -171,6 +206,18 @@ public final class TesteGuiEp3 {
             var tabela = (JTable) item(painel, "salasTabela");
             teste.conferir(tabela.getRowCount() == 1 && "2M2".equals(tabela.getValueAt(0, 0))
                     && res.getAsJsonArray("agenda").size() == 2, "GUI oculta a aula já iniciada e preserva a agenda bruta");
+            var coletiva = Protocolo.resposta("read_room_response", "200", "Consulta realizada com sucesso");
+            coletiva.addProperty("date", "2026-11-23");
+            coletiva.addProperty("count", "1");
+            var sala = new com.google.gson.JsonObject();
+            sala.addProperty("room_id", "1"); sala.addProperty("name", "Laboratorio"); sala.addProperty("room_status", "active");
+            sala.add("agenda", res.get("agenda").deepCopy());
+            var salas = new com.google.gson.JsonArray(); salas.add(sala); coletiva.add("rooms", salas);
+            req.remove("room_id");
+            var antes = coletiva.deepCopy();
+            painel.mostrar(req, coletiva);
+            teste.conferir(tabela.getRowCount() == 1 && "2M2".equals(tabela.getValueAt(0, 3))
+                    && antes.equals(coletiva), "Filtro de hoje também vale por sala e preserva o JSON da consulta coletiva");
             return null;
         });
     }

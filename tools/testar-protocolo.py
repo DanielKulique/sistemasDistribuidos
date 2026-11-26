@@ -15,7 +15,7 @@ import uuid
 import zipfile
 
 root = Path(__file__).resolve().parents[1]
-commit = "e68752a97a1cf90060f3c13e275e8123f5f9a66b"
+commit = "8be511bd87f185a8e26f0d1577d002aadde997f3"
 config = (root / (sys.argv[1] if len(sys.argv) > 1 else "config/mysql-test.properties")).resolve()
 keys = dict(line.split("=", 1) for line in config.read_text(encoding="utf-8").splitlines()
             if line and not line.lstrip().startswith(("#", "!")) and "=" in line)
@@ -39,7 +39,7 @@ if not (destino / "scripts/testar-servidor.mjs").exists() or not (destino / "asy
         alvo.parent.mkdir(parents=True, exist_ok=True)
         alvo.write_bytes(arquivo.read(nome))
 assert (destino / "asyncapi.yaml").read_bytes() == spec.read_bytes()
-assert hashlib.sha256(spec.read_bytes()).hexdigest() == "5de82920dbc37da614698997ebfcf680de92212cb3987e0062b330826ee0960e"
+assert hashlib.sha256(spec.read_bytes()).hexdigest() == "4ac884c4ea62ff68ce612bb8ce4030e40c1c497f7f3647703b07c2cd27a7d6fc"
 with socket.socket() as sock:
     sock.bind(("127.0.0.1", 0))
     porta = sock.getsockname()[1]

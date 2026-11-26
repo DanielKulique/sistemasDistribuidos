@@ -117,6 +117,19 @@ final class SalaService {
             JsonObject res = resposta(op, "200", "Consulta realizada com sucesso");
             res.addProperty("count", Integer.toString(salas.size())); res.add("rooms", salas); return res;
         }
+        if (op.equals("read_room") && !req.has("room_id")) {
+            JsonObject res = resposta(op, "200", "Consulta realizada com sucesso");
+            if (data != null) res.addProperty("date", data);
+            JsonArray salas = new JsonArray();
+            for (Banco.Sala sala : b.salas) {
+                JsonObject item = dados(sala);
+                if (data != null) item.add("agenda", agenda(b, sala, data, autor, admin));
+                salas.add(item);
+            }
+            res.addProperty("count", Integer.toString(salas.size()));
+            res.add("rooms", salas);
+            return res;
+        }
         Banco.Sala s = encontrar(b, Protocolo.string(req, "room_id"));
         if (s == null) return resposta(op, "404", "Sala nao encontrada");
         if (op.equals("check_availability")) {

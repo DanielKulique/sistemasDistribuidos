@@ -13,7 +13,7 @@ final class OperacoesCliente {
         TITULOS.put("admin_list_users", "Listar usuários"); TITULOS.put("admin_read_user", "Consultar usuário");
         TITULOS.put("admin_update_user", "Atualizar usuário"); TITULOS.put("admin_delete_user", "Excluir usuário");
         TITULOS.put("create_room", "Cadastrar sala"); TITULOS.put("list_rooms", "Listar salas");
-        TITULOS.put("read_room", "Consultar sala e agenda do dia"); TITULOS.put("update_room", "Atualizar sala");
+        TITULOS.put("read_room", "Consultar salas e agendas"); TITULOS.put("update_room", "Atualizar sala");
         TITULOS.put("delete_room", "Excluir sala"); TITULOS.put("check_availability", "Consultar disponibilidade");
         TITULOS.put("create_reservation", "Reservar sala"); TITULOS.put("list_reservations", "Listar reservas");
         TITULOS.put("read_reservation", "Consultar reserva"); TITULOS.put("update_reservation", "Atualizar reserva");

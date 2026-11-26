@@ -3,6 +3,7 @@ package br.edu.utfpr.sd.ep1;
 import java.awt.BorderLayout;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
+import java.awt.GraphicsEnvironment;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.io.IOException;
@@ -79,9 +80,10 @@ final class ServidorGui extends JFrame {
             }
         });
 
-        setMinimumSize(new Dimension(620, 460));
-        setSize(840, 620);
-        setLocationByPlatform(true);
+        var area = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
+        setMinimumSize(new Dimension(Math.min(620, area.width), Math.min(460, area.height)));
+        setSize(Math.min(840, area.width), Math.min(620, area.height));
+        setLocationRelativeTo(null);
         controles();
     }
 

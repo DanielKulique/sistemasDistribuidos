@@ -1,12 +1,12 @@
 # EP-3 — Reserva de salas com MySQL e TCP
 
-Projeto com JDK 17 ou superior, interfaces Swing independentes, TCP e MySQL/MariaDB via JDBC. Os JARs de Gson e MariaDB Connector/J já estão em `lib/`. O servidor e a execução integrada do NetBeans usam `RepositorioMySql`. O repositório JSON atende aos testes legados de arquivo. A demonstração está no [roteiro da EP-3](docs/EP3-ROTEIRO-AVALIACAO.md).
+Projeto com JDK 17 ou superior, interfaces Swing independentes, TCP e MySQL/MariaDB via JDBC. Os JARs de Gson e MariaDB Connector/J já estão em `lib/`. O servidor e a execução integrada do NetBeans usam `RepositorioMySql`. O repositório JSON atende aos testes legados de arquivo. [Roteiro da avaliação no Windows/XAMPP](docs/ROTEIRO-AVALIACAO-WINDOWS.md) · [Roteiro geral da EP-3](docs/EP3-ROTEIRO-AVALIACAO.md).
 
 ## Protocolo fixado
 
-A implementação segue o AsyncAPI oficial **2.10.0**, do commit `e68752a97a1cf90060f3c13e275e8123f5f9a66b`. O SHA-256 do YAML publicado é `5de82920dbc37da614698997ebfcf680de92212cb3987e0062b330826ee0960e`. [Protocolo publicado](https://pedrosalvatori.github.io/protocolo-reserva-salas/), [fonte fixada](https://raw.githubusercontent.com/pedrosalvatori/protocolo-reserva-salas/e68752a97a1cf90060f3c13e275e8123f5f9a66b/asyncapi.yaml), [cópia local](docs/asyncapi.yaml).
+A implementação segue o AsyncAPI oficial **2.11.0**, publicado em **26/11/2026** no commit `8be511bd87f185a8e26f0d1577d002aadde997f3`. O SHA-256 do YAML é `4ac884c4ea62ff68ce612bb8ce4030e40c1c497f7f3647703b07c2cd27a7d6fc`. [Protocolo publicado](https://pedrosalvatori.github.io/protocolo-reserva-salas/) · [Fonte fixada](https://raw.githubusercontent.com/pedrosalvatori/protocolo-reserva-salas/8be511bd87f185a8e26f0d1577d002aadde997f3/asyncapi.yaml) · [Cópia local](docs/asyncapi.yaml).
 
-`src/main/resources/contrato-2.10.0.json` deriva desse YAML e acompanha a aplicação. Para regenerá-lo, execute `python3 tools/gerar-contrato.py` com PyYAML. Python e Node.js são opcionais para a aplicação. A evidência da revisão está no [relatório final de conformidade](docs/RELATORIO-CONFORMIDADE-PROTOCOLO-2.10.0-FINAL.md).
+`src/main/resources/contrato-2.11.0.json` deriva desse YAML e acompanha a aplicação. Para regenerá-lo, execute `python3 tools/gerar-contrato.py` com PyYAML. Python e Node.js são opcionais para a aplicação. [Relatório de conformidade 2.11.0](docs/RELATORIO-CONFORMIDADE-PROTOCOLO-2.11.0.md).
 
 ## Windows institucional e launchers da EP-2
 
@@ -110,6 +110,40 @@ O diagnóstico deve mostrar conexão válida, versão real, banco `ep1_reserva_s
 
 Para conferir também schema/permissões, sem modificar registros: `java -cp "build/classes;lib/*" br.edu.utfpr.sd.ep1.TesteConexaoMySql config/mysql.properties --verificar-ep2` (no Linux, use `:` no classpath). Os launchers fazem essa checagem automaticamente.
 
+## Dados de demonstração para a avaliação
+
+Em um banco limpo, a carga explícita cria **6 laboratórios ativos** (`Laboratorio 01` a `Laboratorio 06`), capacidade 30, computadores, projetor e **102 slots UTFPR por laboratório** (6 dias × 17 aulas, **612 slots**). A carga prepara **33 usuários comuns mais o administrador inicial, totalizando 34 contas**. O banco começa sem reservas.
+
+| Contas de demonstração | E-mail | Senha |
+|---|---|---|
+| Administrador inicial, quando o banco ainda não possui admin | `admin@admin.com` | `admin` |
+| Usuários comuns `demolabaa` a `demolabaz` e `demolabba` a `demolabbg` | `<usuário>@ep3.example.com`, por exemplo `demolabaa@ep3.example.com` | `DemoEP3211` |
+
+A carga reutiliza as validações e o cadastro JDBC do aplicativo. O banco guarda PBKDF2-HMAC-SHA256 com salt individual, inclusive para as contas de teste. Repetir a carga preserva contas que já ocupam o nome ou o e-mail e salas que já ocupam o nome. Senhas, salas e reservas existentes são preservadas. A reinicialização do servidor preserva as exclusões feitas pelo avaliador.
+
+**Linux.** Com MySQL/MariaDB ativo, importe o schema se for um banco novo, prepare a conta JDBC como descrito acima e edite `config/mysql.properties`. Execute na raiz do projeto.
+
+```bash
+mysql -u CONTA_DE_PREPARACAO -p < sql/schema.sql
+./build.sh --classes-only
+java -cp 'build/classes:lib/*' br.edu.utfpr.sd.ep1.DadosAvaliacao config/mysql.properties
+```
+
+**Windows com XAMPP.** Inicie o MySQL pelo painel do XAMPP. Em um banco novo, importe o schema pelo Prompt de Comando na raiz do projeto e prepare a conta JDBC.
+
+```bat
+C:\xampp\mysql\bin\mysql.exe -u CONTA_DE_PREPARACAO -p < sql\schema.sql
+```
+
+Confira a porta e a conta em `config/mysql.properties`. Compile e execute a carga no PowerShell.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -SomenteClasses
+java -cp 'build/classes;lib/*' br.edu.utfpr.sd.ep1.DadosAvaliacao config/mysql.properties
+```
+
+Em bancos existentes já atualizados até a migração 004, execute a compilação e a carga. A versão 2.11.0 usa as tabelas atuais. O comando imprime os totais criados e preservados. Em banco limpo deve indicar 33 usuários e 6 laboratórios criados. Uma segunda execução deve indicar zero novos registros.
+
 ## Iniciar servidor e cliente
 
 Com a configuração local de banco pronta, execute na raiz do projeto:
@@ -145,6 +179,12 @@ Quando nenhum administrador existir, o servidor cria, de forma transacional e id
 - Perfil: `admin`.
 
 A senha recebe PBKDF2 e salt individual. Cadastro público sempre cria `user`. O último administrador não pode ser excluído nem rebaixado. Se uma conta comum legada já ocupar o nome ou e-mail do admin inicial, o servidor registra um aviso e inicia com as contas existentes. O responsável pelo banco pode revisar o conflito.
+
+## Consultar salas e agendas
+
+Em **Salas e agenda → Consultar salas e agendas**, mantenha **Todas as salas** ou selecione/digite o número de um laboratório. Deixe a data em branco para ver os dados de cadastro. Preencha uma data no formato `AAAA-MM-DD` para ver as agendas. O console oferece as mesmas opções em **5 - Salas → 3 - Consultar salas e agendas**, com Enter para consultar todas.
+
+Com data, a consulta coletiva identifica a sala em cada linha de horário e mantém visíveis as salas sem funcionamento no dia. Todos os usuários autenticados veem quem reservou. O identificador aparece para administradores e para o titular. A GUI esconde horários livres de hoje que já começaram na apresentação. O servidor devolve a agenda integral. O limite de 8192 bytes vale para requisições. Os clientes leem também respostas maiores até LF.
 
 ## Operações e interface
 

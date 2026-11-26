@@ -42,6 +42,13 @@ public final class RepositorioMySql implements RepositorioUsuarios {
     }
 
     private static void iniciar(Connection c) throws SQLException {
+        if ("MariaDB".equals(c.getMetaData().getDatabaseProductName())) {
+            // O snapshot le salas e seus filhos em consultas separadas. Use as leituras do InnoDB,
+            // evitando resultados em cache de uma tabela filha durante uma exclusao em cascata.
+            try (var comando = c.createStatement()) {
+                comando.execute("SET SESSION query_cache_type = OFF");
+            }
+        }
         c.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
         c.setAutoCommit(false);
     }

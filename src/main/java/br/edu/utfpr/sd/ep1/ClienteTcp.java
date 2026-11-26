@@ -58,23 +58,19 @@ public final class ClienteTcp implements AutoCloseable {
         for (int tentativa = 0; tentativa < 2; tentativa++) {
             try {
                 conectar();
-                if (entrada.available() > 0) throw new ErroProtocoloException("Dados recebidos sem uma requisicao pendente");
-                log.accept("C -> S " + Protocolo.GSON.toJson(req));
-                socket.getOutputStream().write(bytes);
-                socket.getOutputStream().flush();
-                Protocolo.Linha linha = Protocolo.lerResposta(entrada);
-                if (linha == null) throw new EOFException("Servidor fechou a conexao sem resposta");
-                JsonObject resposta;
-                try {
-                    String texto = linha.texto();
-                    log.accept("S -> C " + texto);
-                    resposta = Protocolo.interpretar(texto);
-                } catch (CharacterCodingException | RuntimeException e) {
-                    if (e instanceof CharacterCodingException) log.accept("S -> C [UTF-8 invalido; Base64] "
-                            + java.util.Base64.getEncoder().encodeToString(linha.bytes()));
-                    throw new ErroProtocoloException("Resposta JSON/UTF-8 invalida", e);
+                JsonObject resposta = trocar(req, bytes);
+                if ("read_room".equals(Protocolo.string(req, "op")) && req.has("date")
+                        && "200".equals(Protocolo.string(resposta, "status"))
+                        && ValidacaoResposta.horariosReservados(resposta).findAny().isPresent()) {
+                    // Login traz o perfil, mas read_user identifica o dono e reflete renomes e mudancas de perfil.
+                    JsonObject consulta = new JsonObject();
+                    consulta.addProperty("op", "read_user");
+                    consulta.add("token", req.get("token"));
+                    JsonObject conta = trocar(consulta, Protocolo.codificar(consulta));
+                    log.accept("S -> C " + LogMensagens.formatar(conta));
+                    ValidacaoResposta.conferirVisibilidade(resposta, conta);
                 }
-                ValidacaoResposta.conferir(req, resposta);
+                log.accept("S -> C " + LogMensagens.formatar(resposta));
                 return resposta;
             } catch (ErroProtocoloException e) {
                 log.accept("[TCP] Resposta rejeitada: " + e.getMessage());
@@ -88,6 +84,24 @@ public final class ClienteTcp implements AutoCloseable {
             }
         }
         throw new IOException("Sem resposta");
+    }
+
+    private JsonObject trocar(JsonObject req, byte[] bytes) throws IOException {
+        if (entrada.available() > 0) throw new ErroProtocoloException("Dados recebidos sem uma requisicao pendente");
+        log.accept("C -> S " + LogMensagens.formatar(req));
+        socket.getOutputStream().write(bytes);
+        socket.getOutputStream().flush();
+        Protocolo.Linha linha = Protocolo.lerResposta(entrada);
+        if (linha == null) throw new EOFException("Servidor fechou a conexao sem resposta");
+        JsonObject resposta;
+        try {
+            resposta = Protocolo.interpretar(linha.texto());
+        } catch (CharacterCodingException | RuntimeException e) {
+            log.accept("S -> C [protocolo] [JSON ou UTF-8 invalido; conteudo omitido]");
+            throw new ErroProtocoloException("Resposta JSON/UTF-8 invalida", e);
+        }
+        ValidacaoResposta.conferir(req, resposta);
+        return resposta;
     }
 
     private void fecharAposFalha(IOException original) {

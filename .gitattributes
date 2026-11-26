@@ -1,2 +1,5 @@
 # Normaliza no Git e preserva CRLF nos launchers do Windows.
 *.cmd text eol=crlf
+# Mantem o hash publicado e a geracao do contrato iguais no Linux e no Windows.
+docs/asyncapi.yaml text eol=lf
+src/main/resources/contrato-*.json text eol=lf

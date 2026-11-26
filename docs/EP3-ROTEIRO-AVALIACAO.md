@@ -4,6 +4,8 @@
 
 Use JDK 17 ou superior e um banco MySQL/MariaDB com o schema aplicado e o arquivo `config/mysql.properties` preenchido. No XAMPP, inicie o módulo **MySQL** no painel de controle. Para um banco já existente, pare todas as instâncias e aplique `sql/migrations/003-ep3.sql` e `sql/migrations/004-protocolo-2.10.0.sql` conforme o README. Os comandos de preparação e a configuração de acesso estão no [README](../README.md).
 
+Antes da apresentação, execute a carga da avaliação para preparar os seis laboratórios e as 33 contas comuns. Em Linux, rode `./build.sh --classes-only` e depois `java -cp 'build/classes:lib/*' br.edu.utfpr.sd.ep1.DadosAvaliacao config/mysql.properties`. No Windows, compile com `build.ps1 -SomenteClasses` e use `'build/classes;lib/*'` no classpath dessa mesma classe. [Comandos completos](../README.md#dados-de-demonstração-para-a-avaliação).
+
 Abra um terminal para o servidor e outros dois para os clientes. No primeiro terminal, inicie a interface do servidor com o comando abaixo.
 
 ```bash
@@ -18,7 +20,15 @@ Clique em **Iniciar**. Use o comando abaixo em cada terminal de cliente.
 
 No Windows, use `servidor.ps1 --gui 26000 config/mysql.properties` e `cliente.ps1 127.0.0.1 26000` conforme os comandos do README para PowerShell. Em outra máquina, substitua `127.0.0.1` pelo IP da máquina do servidor. O [README](../README.md) também lista os alvos para NetBeans e Ant.
 
-## Criar a sala e conectar os usuários
+## Demonstrar a consulta coletiva da versão 2.11.0
+
+1. Entre com `demolabaa@ep3.example.com` na primeira janela e `demolabab@ep3.example.com` na segunda. Ambas usam `DemoEP3211`.
+2. Abra **Salas e agenda → Consultar salas e agendas**. Confirme **Todas as salas** com a data em branco. Mostre os seis laboratórios e seus números. Selecione o **Laboratorio 01** pelo número e confirme com a data ainda em branco.
+3. Consulte o mesmo laboratório com a data da próxima segunda-feira futura. Repita mantendo **Todas as salas** na mesma data. Mostre os 17 horários de cada laboratório e a resposta completa na aba de mensagens. Consulte um domingo para mostrar as agendas vazias.
+4. Reserve **07:30–08:20** no **Laboratorio 01** para a segunda-feira escolhida. Repita a consulta coletiva nas duas janelas. Ambas mostram quem reservou. A primeira mostra também o número da reserva. Entre como administrador em outra janela para mostrar a mesma identificação.
+5. Cancele a reserva após a demonstração e faça logout.
+
+## Criar salas para a demonstração complementar
 
 1. No cliente A, clique em **Conectar** e entre como `admin@admin.com` com senha `admin` em um banco novo. Mostre a sessão na tabela da GUI do servidor.
 2. Em **Salas e agenda**, clique em **Cadastrar sala**. Use `Sala Demo EP3`, capacidade `8`, localização `Bloco A`, recurso `Quadro`, e marque segunda-feira nas aulas `2M1`, `2M2` e `2M3`. Anote o número devolvido. Crie uma segunda sala ativa com capacidade suficiente, com `2M1` e `3M1`. Anote o número dela também.

@@ -5,6 +5,7 @@ import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
+import java.awt.GraphicsEnvironment;
 import java.awt.GridLayout;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
@@ -58,10 +59,13 @@ public final class ClienteGui extends JFrame {
             host.setText(args[0]);
             porta.setText(String.valueOf(EntradaConsole.validarPorta(args[1])));
         }
+        var area = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
+        boolean janelaCompacta = area.height < 600;
         setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
-        JPanel raiz = new JPanel(new BorderLayout(16, 16));
-        raiz.setBorder(new EmptyBorder(20, 24, 20, 24));
-        JPanel topo = new JPanel(new BorderLayout(8, 12));
+        JPanel raiz = new JPanel(new BorderLayout(16, janelaCompacta ? 8 : 16));
+        int margemVertical = janelaCompacta ? 8 : 20;
+        raiz.setBorder(new EmptyBorder(margemVertical, 24, margemVertical, 24));
+        JPanel topo = new JPanel(new BorderLayout(8, janelaCompacta ? 5 : 12));
         JLabel titulo = new JLabel("Reserva de salas");
         titulo.setFont(titulo.getFont().deriveFont(24f));
         topo.add(titulo, BorderLayout.NORTH);
@@ -130,7 +134,9 @@ public final class ClienteGui extends JFrame {
         usuarios = new PainelOperacoes("usuarios", req -> enviar(req, false));
         salas = new PainelOperacoes("salas", req -> enviar(req, false));
         reservas = new PainelOperacoes("reservas", req -> enviar(req, false));
-        abas.addTab("Minha conta", conta); abas.addTab("Usuários — ADM", usuarios);
+        JScrollPane rolagemConta = new JScrollPane(conta);
+        rolagemConta.setBorder(BorderFactory.createEmptyBorder());
+        abas.addTab("Minha conta", rolagemConta); abas.addTab("Usuários — ADM", usuarios);
         abas.addTab("Salas e agenda", salas); abas.addTab("Reservas", reservas);
         paginas.add(abas, "conta");
         JSplitPane paineis = new JSplitPane(JSplitPane.VERTICAL_SPLIT, paginas, mensagens);
@@ -149,8 +155,13 @@ public final class ClienteGui extends JFrame {
                 else encerrar();
             }
         });
-        setMinimumSize(new Dimension(730, 750));
+        setMinimumSize(new Dimension(Math.min(730, area.width), Math.min(570, area.height)));
         pack();
+        setSize(Math.min(Math.max(820, getWidth()), area.width), Math.min(getHeight(), area.height));
+        if (janelaCompacta) {
+            validate();
+            paineis.setDividerLocation(0.75);
+        }
         setLocationRelativeTo(null);
         atualizarControles();
     }
@@ -271,6 +282,7 @@ public final class ClienteGui extends JFrame {
                     if (req != null) {
                         tratar(req, resposta);
                         if (lista != null && "200".equals(Protocolo.string(lista, "status"))) {
+                            salas.atualizarCatalogo(consulta, lista);
                             reservas.atualizarCatalogo(consulta, lista);
                             usuarios.mostrarResultado(consulta, lista, true);
                             salas.mostrarResultado(consulta, lista, true);
@@ -325,6 +337,7 @@ public final class ClienteGui extends JFrame {
                     + "\nPerfil: " + Protocolo.string(res, "role") + "\nCriado em: " + Protocolo.string(res, "created_at"));
         }
         if (op.equals("read_user") && codigo.equals("200")) perfil = Protocolo.string(res, "role");
+        salas.atualizarCatalogo(req, res);
         reservas.atualizarCatalogo(req, res);
         usuarios.mostrar(req, res); salas.mostrar(req, res); reservas.mostrar(req, res);
         if (op.equals("update_user") && codigo.equals("200")) {

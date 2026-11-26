@@ -1,6 +1,6 @@
 {
-  "version": "2.10.0",
-  "sha256": "5de82920dbc37da614698997ebfcf680de92212cb3987e0062b330826ee0960e",
+  "version": "2.11.0",
+  "sha256": "4ac884c4ea62ff68ce612bb8ce4030e40c1c497f7f3647703b07c2cd27a7d6fc",
   "schemas": {
     "op": {
       "type": "string",
@@ -416,7 +416,7 @@
     "Sala": {
       "title": "Sala",
       "type": "object",
-      "description": "Item de `rooms` (list_rooms). `available` só aparece quando date, start_time e end_time são enviados.",
+      "description": "Item de `rooms` (list_rooms e read_room sem room_id). `available` só aparece nas consultas com date, start_time e end_time; `agenda`, só no read_room sem room_id com date.",
       "required": [
         "room_id",
         "name",
@@ -450,6 +450,13 @@
         },
         "available": {
           "$ref": "#/components/schemas/available"
+        },
+        "agenda": {
+          "type": "array",
+          "description": "Só no read_room sem room_id, com date (regra 9.16). Um item por horário da sala nesse dia; vazia se a sala não funciona nele.",
+          "items": {
+            "$ref": "#/components/schemas/Horario"
+          }
         }
       }
     },
@@ -1919,10 +1926,10 @@
     },
     "read_room": {
       "type": "object",
+      "description": "room_id e date são opcionais: sem room_id, a resposta traz todas as salas (regra 9.16).",
       "required": [
         "op",
-        "token",
-        "room_id"
+        "token"
       ],
       "properties": {
         "op": {
@@ -1933,10 +1940,15 @@
           "$ref": "#/components/schemas/token"
         },
         "room_id": {
-          "$ref": "#/components/schemas/room_id"
+          "description": "Opcional (v2.11). Com room_id lê uma sala; sem room_id lê todas, em count e rooms (regra 9.16).",
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/room_id"
+            }
+          ]
         },
         "date": {
-          "description": "Opcional. Com date, a resposta traz a agenda da sala nesse dia (regra 8.5).",
+          "description": "Opcional. Com date, a resposta traz a agenda do dia (regra 8.5); sem room_id, a agenda de cada sala.",
           "allOf": [
             {
               "$ref": "#/components/schemas/date"
@@ -2013,6 +2025,35 @@
               "description": "Só quando a requisição traz date. Um item por horário da sala, na ordem da tabela.",
               "items": {
                 "$ref": "#/components/schemas/Horario"
+              }
+            }
+          }
+        },
+        {
+          "title": "200 · Todas as salas (sem room_id, v2.11)",
+          "type": "object",
+          "required": [
+            "count",
+            "rooms"
+          ],
+          "properties": {
+            "status": {
+              "const": "200"
+            },
+            "message": {
+              "const": "Consulta realizada com sucesso"
+            },
+            "date": {
+              "$ref": "#/components/schemas/date"
+            },
+            "count": {
+              "$ref": "#/components/schemas/count"
+            },
+            "rooms": {
+              "type": "array",
+              "description": "Todas as salas, na ordem do list_rooms. Com date, cada sala traz a sua agenda (regra 9.16).",
+              "items": {
+                "$ref": "#/components/schemas/Sala"
               }
             }
           }

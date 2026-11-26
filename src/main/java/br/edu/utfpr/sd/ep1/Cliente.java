@@ -146,7 +146,9 @@ public final class Cliente {
         JsonObject req = requisicao(op);
         for (String campo : OperacoesCliente.campos(op)) {
             String ajuda = campo.equals("slots") ? " (codigos separados por virgula, ex.: 2M1,2M2)" : "";
-            if (!OperacoesCliente.obrigatorio(op, campo)) ajuda += op.equals("update_reservation") ? " (Enter mantem)" : " (Enter omite)";
+            if (op.equals("read_room") && campo.equals("room_id")) ajuda = " (Enter para todas as salas)";
+            else if (!OperacoesCliente.obrigatorio(op, campo))
+                ajuda += op.equals("update_reservation") ? " (Enter mantem)" : " (Enter omite)";
             OperacoesCliente.preencher(req, campo, console.perguntar(OperacoesCliente.rotulo(campo) + ajuda + ": "));
         }
         if ((op.startsWith("delete_") || op.equals("admin_delete_user"))
@@ -166,13 +168,35 @@ public final class Cliente {
             token = null;
         }
         System.out.println(status + " - " + Protocolo.string(resposta, "message"));
-        if (!java.util.Set.of("register", "login", "logout", "read_user", "update_user", "delete_user").contains(op))
-            System.out.println(Protocolo.GSON.toJson(resposta));
+        if (op.equals("read_room") && status.equals("200")) {
+            if (resposta.has("date")) System.out.println("Data da agenda: " + Protocolo.string(resposta, "date"));
+            if (resposta.has("rooms")) {
+                System.out.println("Salas encontradas: " + Protocolo.string(resposta, "count"));
+                resposta.getAsJsonArray("rooms").forEach(sala -> mostrarSala(sala.getAsJsonObject()));
+            } else mostrarSala(resposta);
+        } else if (!java.util.Set.of("register", "login", "logout", "read_user", "update_user", "delete_user").contains(op))
+            System.out.println(LogMensagens.formatar(resposta));
         if (op.equals("read_user") && status.equals("200")) {
             System.out.println("Usuario: " + Protocolo.string(resposta, "user")
                     + " | Email: " + Protocolo.string(resposta, "email")
                     + " | Perfil: " + Protocolo.string(resposta, "role")
                     + " | Criado em: " + Protocolo.string(resposta, "created_at"));
+        }
+    }
+
+    private static void mostrarSala(JsonObject sala) {
+        System.out.println("Sala " + Protocolo.string(sala, "room_id") + " — " + Protocolo.string(sala, "name")
+                + " | " + Protocolo.string(sala, "location") + " | " + Protocolo.string(sala, "capacity")
+                + " lugares | " + Protocolo.string(sala, "room_status"));
+        if (!sala.has("agenda")) return;
+        var agenda = sala.getAsJsonArray("agenda");
+        if (agenda.isEmpty()) System.out.println("  Sem funcionamento nessa data.");
+        for (var item : agenda) {
+            var horario = item.getAsJsonObject();
+            String reserva = horario.has("user") ? " | " + Protocolo.string(horario, "user") : "";
+            if (horario.has("reservation_id")) reserva += " (reserva " + Protocolo.string(horario, "reservation_id") + ")";
+            System.out.println("  " + Protocolo.string(horario, "slot") + " " + Protocolo.string(horario, "start_time")
+                    + "–" + Protocolo.string(horario, "end_time") + " " + Protocolo.string(horario, "slot_status") + reserva);
         }
     }
 }

@@ -40,6 +40,7 @@ executar TesteComunicacao
 if (( banco )); then
     executar TesteEp2 "$config"
     executar TesteEp3 "$config"
+    executar TesteProtocolo211 "$config"
     executar TesteConcorrenciaEp3 "$config"
 fi
 if (( gui )); then

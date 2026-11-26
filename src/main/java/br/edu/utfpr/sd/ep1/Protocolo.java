@@ -23,7 +23,8 @@ import java.util.Set;
 /** JSON estrito em UTF-8, delimitado por LF. O limite de requisição inclui o LF. */
 public final class Protocolo {
     public static final int LIMITE_BYTES = 8192;
-    public static final Gson GSON = new GsonBuilder().setStrictness(Strictness.STRICT).create();
+    // Um null explícito deve chegar ao receptor; omitir o campo mudaria o sentido de read_room.
+    public static final Gson GSON = new GsonBuilder().setStrictness(Strictness.STRICT).serializeNulls().create();
 
     private Protocolo() { }
 
